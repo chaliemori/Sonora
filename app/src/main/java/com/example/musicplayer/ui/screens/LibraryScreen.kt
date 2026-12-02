@@ -80,6 +80,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
@@ -133,6 +134,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -651,6 +653,19 @@ fun LibraryScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     NavBarItem(
+                        selected = selectedTab == 3 && activePlaylistFilterTitle == null,
+                        icon = Icons.Rounded.Home,
+                        label = "Главная",
+                        onClick = {
+                            activePlaylistId = null
+                            activePlaylistFilterTitle = null
+                            drillArtist = null
+                            drillAlbum = null
+                            groupMode = LibraryGroupMode.TRACKS
+                            selectedTab = 3
+                        }
+                    )
+                    NavBarItem(
                         selected = selectedTab == 0 && activePlaylistFilterTitle == null,
                         icon = Icons.Rounded.MusicNote,
                         label = "Треки",
@@ -724,19 +739,37 @@ fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = topBarTitle,
-                        style = if (isLandscape) {
-                            MaterialTheme.typography.titleLarge
-                        } else {
-                            MaterialTheme.typography.headlineMedium
-                        },
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (isLandscape && showSearchRow) Modifier else Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    if (selectedTab == 3 && activePlaylistFilterTitle == null) {
+                        Column(modifier = if (isLandscape && showSearchRow) Modifier else Modifier.weight(1f)) {
+                            Text(
+                                text = "Сегодня",
+                                style = if (isLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = formatTodayDateRussian(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = topBarTitle,
+                            style = if (isLandscape) {
+                                MaterialTheme.typography.titleLarge
+                            } else {
+                                MaterialTheme.typography.headlineMedium
+                            },
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (isLandscape && showSearchRow) Modifier else Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
 
                     if (isLandscape && showSearchRow) {
                         searchAndSortRow(Modifier.weight(1f))
@@ -855,6 +888,31 @@ fun LibraryScreen(
                 label = "libraryTabContent"
             ) { tabIndex ->
                 when (tabIndex) {
+                    3 -> {
+                        HomeTabContent(
+                            tracks = tracks,
+                            tracksById = tracksById,
+                            favoriteIds = favoriteIds,
+                            listBottomPadding = listBottomPadding,
+                            onSelectTrack = onSelectTrack,
+                            onShuffleAll = onShuffleAll,
+                            onOpenAlbum = { albumName ->
+                                activePlaylistId = "__ALL_ALBUMS__"
+                                activePlaylistFilterTitle = albumName
+                                groupMode = LibraryGroupMode.ALBUMS
+                                drillAlbum = albumName
+                                drillArtist = null
+                            },
+                            onOpenHistory = {
+                                activePlaylistId = "__HISTORY__"
+                                activePlaylistFilterTitle = "История прослушивания"
+                                groupMode = LibraryGroupMode.TRACKS
+                                drillArtist = null
+                                drillAlbum = null
+                            }
+                        )
+                    }
+
                     1 -> {
                         val favoritesList = remember(tracks, favoriteIds) {
                             tracks.filter { it.id in favoriteIds }
@@ -1023,12 +1081,43 @@ fun LibraryScreen(
                                 }
                             }
 
+                            item(key = "history_summary_card") {
+                                com.example.musicplayer.data.PlaybackHistoryManager.ensureLoaded(context)
+                                val histEntries = com.example.musicplayer.data.PlaybackHistoryManager.entries
+                                val histCovers = remember(histEntries, tracksById) {
+                                    histEntries.mapNotNull { tracksById[it.trackId] }
+                                        .distinctBy { it.album.ifBlank { it.id.toString() } }
+                                        .take(4)
+                                        .map { it.artworkUri ?: it.contentUri }
+                                }
+                                val lastTimeText = histEntries.firstOrNull()?.let {
+                                    "${com.example.musicplayer.data.PlaybackHistoryManager.formatDayHeader(it.playedAtMs)} в ${com.example.musicplayer.data.PlaybackHistoryManager.formatExactTime(it.playedAtMs)}"
+                                } ?: "Пока нет прослушанных треков"
+                                PlaylistSummaryCard(
+                                    title = "История прослушивания",
+                                    subtitle = if (histEntries.isNotEmpty()) "${histEntries.size} записей • $lastTimeText" else lastTimeText,
+                                    coverUris = histCovers,
+                                    onClick = {
+                                        activePlaylistId = "__HISTORY__"
+                                        activePlaylistFilterTitle = "История прослушивания"
+                                        groupMode = LibraryGroupMode.TRACKS
+                                        drillArtist = null
+                                        drillAlbum = null
+                                    }
+                                )
+                            }
+
                             if (LibraryFilterPrefs.showFavoritesPlaylist) {
                                 item {
+                                    val favCovers = remember(favoritesList) {
+                                        favoritesList.distinctBy { it.album.ifBlank { it.id.toString() } }
+                                            .take(4)
+                                            .map { it.artworkUri ?: it.contentUri }
+                                    }
                                     PlaylistSummaryCard(
                                         title = "Избранное",
                                         subtitle = "${favoritesList.size} треков",
-                                        coverUri = favoritesList.firstOrNull()?.let { it.artworkUri ?: it.contentUri },
+                                        coverUris = favCovers,
                                         onClick = {
                                             activePlaylistId = "__FAVORITES__"
                                             activePlaylistFilterTitle = "Избранное"
@@ -1042,10 +1131,15 @@ fun LibraryScreen(
 
                             if (LibraryFilterPrefs.showLosslessPlaylist) {
                                 item {
+                                    val losslessCovers = remember(losslessList) {
+                                        losslessList.distinctBy { it.album.ifBlank { it.id.toString() } }
+                                            .take(4)
+                                            .map { it.artworkUri ?: it.contentUri }
+                                    }
                                     PlaylistSummaryCard(
                                         title = "Lossless / FLAC",
                                         subtitle = "${losslessList.size} треков высокого качества",
-                                        coverUri = losslessList.firstOrNull()?.let { it.artworkUri ?: it.contentUri },
+                                        coverUris = losslessCovers,
                                         onClick = {
                                             activePlaylistId = "__LOSSLESS__"
                                             activePlaylistFilterTitle = "Lossless / FLAC"
@@ -1068,10 +1162,15 @@ fun LibraryScreen(
                                         fadeOutSpec = tween(160)
                                     )
                                 ) {
+                                    val plCovers = remember(pTracks) {
+                                        pTracks.distinctBy { it.album.ifBlank { it.id.toString() } }
+                                            .take(4)
+                                            .map { it.artworkUri ?: it.contentUri }
+                                    }
                                     PlaylistSummaryCard(
                                     title = playlist.name,
                                     subtitle = "${pTracks.size} треков",
-                                    coverUri = pTracks.firstOrNull()?.let { it.artworkUri ?: it.contentUri },
+                                    coverUris = plCovers,
                                     onClick = {
                                         activePlaylistId = playlist.id
                                         activePlaylistFilterTitle = playlist.name
@@ -1260,6 +1359,100 @@ fun LibraryScreen(
                                 }
                             }
 
+                            if (activePlaylistFilterTitle == null && groupMode == LibraryGroupMode.TRACKS && searchQuery.isBlank() && tracks.isNotEmpty()) {
+                                item(key = "album_of_the_day_card") {
+                                    var rerollTick by remember { mutableIntStateOf(0) }
+                                    val aotd = remember(tracks.size, rerollTick) {
+                                        com.example.musicplayer.data.PlaybackHistoryManager.resolveAlbumOfTheDay(
+                                            context = context,
+                                            tracks = tracks,
+                                            forceReroll = rerollTick > 0
+                                        )
+                                    }
+                                    if (aotd != null) {
+                                        val coverUri = aotd.tracks.firstOrNull()?.let { it.artworkUri ?: it.contentUri }
+                                        val coverReq = remember(coverUri) {
+                                            coverUri?.let { ImageRequest.Builder(context).data(it).size(200).build() }
+                                        }
+                                        val lastPlayedLabel = when (val d = aotd.daysSinceLastPlay) {
+                                            null -> "Ещё не слушали"
+                                            0 -> "Слушали сегодня"
+                                            1 -> "Слушали вчера"
+                                            else -> "Не слушали $d дн."
+                                        }
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .clickable {
+                                                    groupMode = LibraryGroupMode.ALBUMS
+                                                    drillAlbum = aotd.albumName
+                                                    drillArtist = null
+                                                },
+                                            shape = RoundedCornerShape(22.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(64.dp)
+                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(Icons.Rounded.Album, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(28.dp))
+                                                    if (coverReq != null) {
+                                                        AsyncImage(model = coverReq, contentDescription = aotd.albumName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = "АЛЬБОМ ДНЯ • $lastPlayedLabel",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1
+                                                    )
+                                                    Text(
+                                                        text = aotd.albumName,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${aotd.artistName} • ${aotd.tracks.size} треков",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { rerollTick++ },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Refresh, contentDescription = "Другой альбом", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                FilledIconButton(
+                                                    onClick = { onSelectTrack(0, aotd.tracks) },
+                                                    modifier = Modifier.size(42.dp),
+                                                    shape = CircleShape
+                                                ) {
+                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать альбом")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             if (drillArtist != null || drillAlbum != null) {
                                 item(key = "drill_breadcrumb_card") {
                                     val crumbLabel = when {
@@ -1353,6 +1546,106 @@ fun LibraryScreen(
                             }
 
                             when {
+                                activePlaylistId == "__HISTORY__" -> {
+                                    com.example.musicplayer.data.PlaybackHistoryManager.ensureLoaded(context)
+                                    val histList = com.example.musicplayer.data.PlaybackHistoryManager.entries
+                                    if (histList.isEmpty()) {
+                                        item(key = "empty_history") {
+                                            Text(
+                                                text = "История прослушивания пока пуста. Послушайте любой трек хотя бы 10 секунд.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(vertical = 24.dp)
+                                            )
+                                        }
+                                    } else {
+                                        item(key = "history_actions") {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Всего записей: ${histList.size}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                TextButton(
+                                                    onClick = { com.example.musicplayer.data.PlaybackHistoryManager.clearHistory(context) }
+                                                ) {
+                                                    Text("Очистить историю")
+                                                }
+                                            }
+                                        }
+                                        val playableHistoryTracks = histList.mapNotNull { tracksById[it.trackId] }
+                                        var lastHeader = ""
+                                        histList.forEachIndexed { idx, entry ->
+                                            val dayHdr = com.example.musicplayer.data.PlaybackHistoryManager.formatDayHeader(entry.playedAtMs)
+                                            if (dayHdr != lastHeader) {
+                                                lastHeader = dayHdr
+                                                item(key = "hist_day_${dayHdr}_$idx") {
+                                                    Text(
+                                                        text = dayHdr,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            val resolvedTrack = tracksById[entry.trackId]
+                                            item(key = "hist_entry_${entry.playedAtMs}_$idx") {
+                                                val exactTime = com.example.musicplayer.data.PlaybackHistoryManager.formatExactTime(entry.playedAtMs)
+                                                val req = remember(resolvedTrack?.id) {
+                                                    resolvedTrack?.let { ImageRequest.Builder(context).data(it.artworkUri ?: it.contentUri).size(128).build() }
+                                                }
+                                                Surface(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(18.dp))
+                                                        .clickable(enabled = resolvedTrack != null) {
+                                                            if (resolvedTrack != null) {
+                                                                val qIdx = playableHistoryTracks.indexOfFirst { it.id == resolvedTrack.id }.coerceAtLeast(0)
+                                                                onSelectTrack(qIdx, playableHistoryTracks)
+                                                            }
+                                                        },
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                                            if (req != null) {
+                                                                AsyncImage(model = req, contentDescription = entry.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                            }
+                                                        }
+                                                        Spacer(Modifier.width(12.dp))
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(text = entry.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Text(text = entry.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                                                            Text(
+                                                                text = exactTime,
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 groupMode == LibraryGroupMode.ARTISTS && drillArtist == null -> {
                                     items(artistGroups.entries.toList(), key = { "artist_${it.key}" }) { (artistName, artistTracks) ->
                                         val albumCount = artistTracks.map { it.album.trim().ifBlank { "Без альбома" } }.distinct().size
@@ -1615,7 +1908,27 @@ fun LibraryScreen(
             }
         }
 
-            // Парящий прозрачный нижний блок: (в режиме одной руки) поиск + пилюля трека + пилюля хотбара
+            // Плавный блюр-фейд под хотбаром, мягко обрывающийся на середине мини-плеера
+            if (!isLandscape) {
+                val bgFadeColor = MaterialTheme.colorScheme.background
+                val fadeHeight = if (currentTrack != null) 114.dp else 82.dp
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(fadeHeight)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.28f to bgFadeColor.copy(alpha = 0.58f),
+                                0.62f to bgFadeColor.copy(alpha = 0.90f),
+                                1.0f to bgFadeColor
+                            )
+                        )
+                )
+            }
+
+            // Парящий нижний блок: пилюля мини-плеера + пилюля хотбара
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1868,6 +2181,19 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.SpaceAround,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            NavBarItem(
+                                selected = selectedTab == 3 && activePlaylistFilterTitle == null,
+                                icon = Icons.Rounded.Home,
+                                label = "Главная",
+                                onClick = {
+                                    activePlaylistId = null
+                                    activePlaylistFilterTitle = null
+                                    drillArtist = null
+                                    drillAlbum = null
+                                    groupMode = LibraryGroupMode.TRACKS
+                                    selectedTab = 3
+                                }
+                            )
                             NavBarItem(
                                 selected = selectedTab == 0 && activePlaylistFilterTitle == null,
                                 icon = Icons.Rounded.MusicNote,
@@ -2662,17 +2988,17 @@ private fun PlaylistConfigSwitchRow(
 private fun PlaylistSummaryCard(
     title: String,
     subtitle: String,
-    coverUri: Uri?,
+    coverUris: List<Uri>,
     onClick: () -> Unit,
     onRename: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val request = remember(coverUri) {
-        coverUri?.let {
+    val requests = remember(coverUris) {
+        coverUris.take(4).map {
             ImageRequest.Builder(context)
                 .data(it)
-                .size(160)
+                .size(140)
                 .build()
         }
     }
@@ -2703,23 +3029,41 @@ private fun PlaylistSummaryCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(54.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                if (request != null) {
-                    AsyncImage(
-                        model = request,
-                        contentDescription = title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                if (requests.size >= 4) {
+                    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.5.dp)) {
+                            AsyncImage(model = requests[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                            AsyncImage(model = requests[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                        }
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.5.dp)) {
+                            AsyncImage(model = requests[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                            AsyncImage(model = requests[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                        }
+                    }
+                } else if (requests.size in 2..3) {
+                    Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(1.5.dp)) {
+                        AsyncImage(model = requests[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                        AsyncImage(model = requests[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
                     )
+                    requests.firstOrNull()?.let { singleReq ->
+                        AsyncImage(
+                            model = singleReq,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(12.dp))

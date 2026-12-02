@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -282,7 +284,7 @@ fun SettingsScreen(
                         item(key = "menu_system") {
                             SettingsCategoryCard(
                                 title = "Интерфейс и память",
-                                subtitle = "Кэш обложек: $coverCacheSizeMb МБ • Sonora v1.2",
+                                subtitle = "Кэш обложек: $coverCacheSizeMb МБ • Sonora v1.3",
                                 icon = Icons.Rounded.Info,
                                 badgeColor = Color(0xFF546E7A),
                                 onClick = { currentSection = SettingsSection.SYSTEM }
@@ -446,6 +448,131 @@ fun SettingsScreen(
                                             onToggleAmoledTheme(enabled)
                                         }
                                     )
+                                }
+                            }
+                        }
+
+                        item(key = "font_selector_card") {
+                            val fontCtx = LocalContext.current
+                            com.example.musicplayer.ui.theme.SonoraFontManager.ensureLoaded(fontCtx)
+                            val currentFontMode = com.example.musicplayer.ui.theme.SonoraFontManager.fontMode
+                            val customFontTitle = com.example.musicplayer.ui.theme.SonoraFontManager.customFontName
+
+                            val fontPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                                contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+                            ) { uri ->
+                                if (uri != null) {
+                                    var dispName: String? = null
+                                    runCatching {
+                                        fontCtx.contentResolver.query(
+                                            uri,
+                                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                                            null, null, null
+                                        )?.use { c ->
+                                            if (c.moveToFirst()) {
+                                                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                                                if (idx >= 0) dispName = c.getString(idx)
+                                            }
+                                        }
+                                    }
+                                    val res = com.example.musicplayer.ui.theme.SonoraFontManager.importCustomFontSafely(
+                                        context = fontCtx,
+                                        uri = uri,
+                                        displayName = dispName
+                                    )
+                                    res.onSuccess { name ->
+                                        Toast.makeText(fontCtx, "Шрифт «$name» применён", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(fontCtx, err.message ?: "Некорректный файл шрифта", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = cardShape,
+                                color = cardColor
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Шрифт интерфейса",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+
+                                    com.example.musicplayer.ui.theme.AppFontMode.entries.forEach { fMode ->
+                                        val isSel = currentFontMode == fMode
+                                        val isCustomAvailable = fMode != com.example.musicplayer.ui.theme.AppFontMode.CUSTOM || customFontTitle != null
+                                        val subLabel = if (fMode == com.example.musicplayer.ui.theme.AppFontMode.CUSTOM && customFontTitle != null) {
+                                            "Файл: $customFontTitle"
+                                        } else {
+                                            fMode.subtitle
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(
+                                                    if (isSel) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                                    else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                                                )
+                                                .border(
+                                                    width = if (isSel) 1.5.dp else 0.dp,
+                                                    color = if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                    shape = RoundedCornerShape(16.dp)
+                                                )
+                                                .clickable {
+                                                    if (isCustomAvailable) {
+                                                        com.example.musicplayer.ui.theme.SonoraFontManager.setFontMode(fontCtx, fMode)
+                                                    } else {
+                                                        fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                                                    }
+                                                }
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = fMode.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = subLabel,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            RadioButton(
+                                                selected = isSel,
+                                                onClick = {
+                                                    if (isCustomAvailable) {
+                                                        com.example.musicplayer.ui.theme.SonoraFontManager.setFontMode(fontCtx, fMode)
+                                                    } else {
+                                                        fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    FilledTonalButton(
+                                        onClick = {
+                                            fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = CircleShape
+                                    ) {
+                                        Text(
+                                            text = if (customFontTitle != null) "Заменить свой шрифт (.ttf / .otf)" else "Выбрать файл шрифта (.ttf / .otf)"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -720,32 +847,80 @@ fun SettingsScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(width = 44.dp, height = 64.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                                                contentAlignment = Alignment.TopCenter
+                                                    .size(width = 44.dp, height = 74.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                                    .padding(4.dp),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                if (style == NowPlayingStyle.FULL_BLEED) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .height(40.dp)
-                                                            .background(
-                                                                Brush.verticalGradient(
-                                                                    listOf(
-                                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                                                    )
-                                                                )
-                                                            )
+                                                val accent = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                                val soft = MaterialTheme.colorScheme.secondaryContainer
+                                                when (style) {
+                                                    NowPlayingStyle.FULL_BLEED -> Box(
+                                                        Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
+                                                            .background(Brush.verticalGradient(listOf(accent, Color.Transparent)))
                                                     )
-                                                } else {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .padding(top = 8.dp)
-                                                            .size(28.dp)
-                                                            .clip(RoundedCornerShape(6.dp))
-                                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
+                                                    NowPlayingStyle.ORBIT -> Box(
+                                                        Modifier.size(26.dp).border(2.dp, accent, CircleShape).padding(4.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) { Box(Modifier.fillMaxSize().clip(CircleShape).background(accent)) }
+                                                    NowPlayingStyle.MATERIAL_CLEAN -> Column(
+                                                        Modifier.fillMaxSize(),
+                                                        verticalArrangement = Arrangement.SpaceBetween,
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        Box(Modifier.padding(top = 4.dp).size(22.dp).clip(CircleShape).background(accent))
+                                                        Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(soft))
+                                                    }
+                                                    NowPlayingStyle.VISUALIZER -> Row(
+                                                        Modifier.fillMaxWidth().height(26.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        listOf(10.dp, 22.dp, 16.dp, 26.dp, 14.dp, 20.dp).forEach { h ->
+                                                            Box(Modifier.width(3.dp).height(h).clip(CircleShape).background(accent))
+                                                        }
+                                                    }
+                                                    NowPlayingStyle.THUMB_RAIL -> Row(
+                                                        Modifier.fillMaxSize(),
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                            Box(Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(5.dp)).background(accent))
+                                                            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(5.dp)).background(soft))
+                                                        }
+                                                        Box(Modifier.width(8.dp).fillMaxHeight().clip(CircleShape).background(accent))
+                                                    }
+                                                    NowPlayingStyle.HIFI_RACK -> Column(
+                                                        Modifier.fillMaxSize(),
+                                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(4.dp)).background(accent))
+                                                        Box(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(4.dp)).background(soft))
+                                                        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.55f)))
+                                                    }
+                                                    NowPlayingStyle.EXPRESSIVE_COMPACT -> Column(
+                                                        Modifier.fillMaxSize(),
+                                                        verticalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Box(Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(7.dp)).background(accent))
+                                                        Box(Modifier.fillMaxWidth().height(14.dp).clip(CircleShape).background(soft))
+                                                    }
+                                                    NowPlayingStyle.APPLE_MUSIC -> Column(
+                                                        Modifier.fillMaxSize(),
+                                                        verticalArrangement = Arrangement.SpaceBetween,
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        Box(Modifier.padding(top = 4.dp).size(26.dp).clip(RoundedCornerShape(5.dp)).background(accent))
+                                                        Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(accent))
+                                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                                            Box(Modifier.size(5.dp).clip(CircleShape).background(soft))
+                                                            Box(Modifier.size(5.dp).clip(CircleShape).background(soft))
+                                                            Box(Modifier.size(5.dp).clip(CircleShape).background(soft))
+                                                        }
+                                                    }
+                                                    else -> Box(
+                                                        Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(accent)
                                                     )
                                                 }
                                             }
@@ -766,6 +941,158 @@ fun SettingsScreen(
                                             RadioButton(
                                                 selected = selected,
                                                 onClick = { onSelectPlayerStyle(style) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "cover_shape_options") {
+                            val shapeCtx = LocalContext.current
+                            val shapePrefs = remember { shapeCtx.getSharedPreferences("music_player_prefs", android.content.Context.MODE_PRIVATE) }
+                            var selectedShape by remember {
+                                mutableStateOf(
+                                    shapePrefs.getString("cover_shape_style", null)?.let { saved ->
+                                        com.example.musicplayer.ui.theme.CoverShapeStyle.entries.firstOrNull { it.name == saved }
+                                    } ?: com.example.musicplayer.ui.theme.CoverShapeStyle.COOKIE_12
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = cardShape,
+                                color = cardColor
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Форма мини-обложки (M3 Expressive)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "10 фигур для тем Орбита, Minimal, Визуализатор, Рейка и Hi-Fi",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        items(com.example.musicplayer.ui.theme.CoverShapeStyle.entries) { cShape ->
+                                            val isSel = selectedShape == cShape
+                                            val m3Shape = remember(cShape) { com.example.musicplayer.ui.screens.resolveM3CoverShape(cShape) }
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(
+                                                        if (isSel) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                                        else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                                                    )
+                                                    .border(
+                                                        width = if (isSel) 1.5.dp else 0.dp,
+                                                        color = if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                        shape = RoundedCornerShape(16.dp)
+                                                    )
+                                                    .clickable {
+                                                        selectedShape = cShape
+                                                        shapePrefs.edit().putString("cover_shape_style", cShape.name).commit()
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(42.dp)
+                                                        .clip(m3Shape)
+                                                        .background(
+                                                            if (isSel) MaterialTheme.colorScheme.primary
+                                                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                                        )
+                                                )
+                                                Text(
+                                                    text = cShape.title,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "seekbar_style_options") {
+                            val sbCtx = LocalContext.current
+                            val sbPrefs = remember { sbCtx.getSharedPreferences("music_player_prefs", android.content.Context.MODE_PRIVATE) }
+                            var selectedSb by remember {
+                                mutableStateOf(
+                                    sbPrefs.getString("seekbar_style", null)?.let { saved ->
+                                        com.example.musicplayer.ui.theme.SeekbarStyle.entries.firstOrNull { it.name == saved }
+                                    } ?: com.example.musicplayer.ui.theme.SeekbarStyle.WAVY
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = cardShape,
+                                color = cardColor
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Полоска воспроизведения",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Применяется во всех стилях плеера, кроме Apple Music (Beta)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    com.example.musicplayer.ui.theme.SeekbarStyle.entries.forEach { sbStyle ->
+                                        val isSel = selectedSb == sbStyle
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(
+                                                    if (isSel) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                                    else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                                                )
+                                                .border(
+                                                    width = if (isSel) 1.5.dp else 0.dp,
+                                                    color = if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                    shape = RoundedCornerShape(16.dp)
+                                                )
+                                                .clickable {
+                                                    selectedSb = sbStyle
+                                                    sbPrefs.edit().putString("seekbar_style", sbStyle.name).commit()
+                                                }
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(text = sbStyle.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                                Text(text = sbStyle.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            RadioButton(
+                                                selected = isSel,
+                                                onClick = {
+                                                    selectedSb = sbStyle
+                                                    sbPrefs.edit().putString("seekbar_style", sbStyle.name).commit()
+                                                }
                                             )
                                         }
                                     }
@@ -907,6 +1234,34 @@ fun SettingsScreen(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text("Открыть системный / внешний эквалайзер")
                                     }
+                                }
+                            }
+                        }
+
+                        item(key = "volume_norm_card") {
+                            val normCtx = LocalContext.current
+                            com.example.musicplayer.audio.ParametricEqController.ensureLoaded(normCtx)
+                            val normEnabled = com.example.musicplayer.audio.ParametricEqController.volumeNormalization
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = cardShape,
+                                color = cardColor
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SettingsSwitchRow(
+                                        icon = Icons.Rounded.GraphicEq,
+                                        title = "Автовыравнивание громкости",
+                                        subtitle = "Выравнивает громкие и тихие треки в реальном времени без перегрузов",
+                                        checked = normEnabled,
+                                        onCheckedChange = {
+                                            com.example.musicplayer.audio.ParametricEqController.setVolumeNormalization(normCtx, it)
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -1314,7 +1669,7 @@ fun SettingsScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "Sonora v1.2",
+                                        text = "Sonora v1.3",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -1323,6 +1678,49 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    val linkCtx = LocalContext.current
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                runCatching {
+                                                    linkCtx.startActivity(
+                                                        android.content.Intent(
+                                                            android.content.Intent.ACTION_VIEW,
+                                                            android.net.Uri.parse("https://t.me/SonoraProject")
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = CircleShape
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Telegram чат", maxLines = 1)
+                                        }
+                                        FilledTonalButton(
+                                            onClick = {
+                                                runCatching {
+                                                    linkCtx.startActivity(
+                                                        android.content.Intent(
+                                                            android.content.Intent.ACTION_VIEW,
+                                                            android.net.Uri.parse("https://github.com/chaliemori/Sonora")
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = CircleShape
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("GitHub", maxLines = 1)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1496,196 +1894,525 @@ fun PlayerThemePreviewMockup(
 
     Box(
         modifier = modifier
-            .width(168.dp)
-            .height(276.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .width(196.dp)
+            .height(388.dp)
+            .clip(RoundedCornerShape(34.dp))
             .background(animSurfaceLow)
-            .border(3.dp, animOutlineVar, RoundedCornerShape(28.dp))
-            .padding(10.dp)
+            .border(3.dp, animOutlineVar, RoundedCornerShape(34.dp))
+            .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
-        AnimatedContent(
-            targetState = playerStyle,
-            transitionSpec = {
-                (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)))
-                    .togetherWith(fadeOut(tween(150)))
-            },
-            label = "mockupPlayerStyle"
-        ) { animatedStyle ->
-        when (animatedStyle) {
-            NowPlayingStyle.FULL_BLEED -> {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(145.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(animPrimary.copy(alpha = 0.72f), animSurfaceLow)
-                                )
-                            )
-                            .padding(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceHigh))
-                            Box(Modifier.width(56.dp).height(14.dp).clip(CircleShape).background(animSurfaceHigh))
-                            Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceHigh))
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.width(96.dp).height(10.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.75f)))
-                        Box(Modifier.width(64.dp).height(7.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.5f)))
-                        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(animPrimary))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(22.dp).clip(RoundedCornerShape(8.dp)).background(animSurfaceHigh))
-                            Box(Modifier.size(30.dp).clip(CircleShape).background(animPrimary))
-                            Box(Modifier.size(22.dp).clip(RoundedCornerShape(8.dp)).background(animSurfaceHigh))
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(Modifier.weight(1f).height(18.dp).clip(CircleShape).background(animSecondaryCont))
-                            Box(Modifier.weight(1f).height(18.dp).clip(CircleShape).background(animSecondaryCont))
-                        }
-                    }
-                }
-            }
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Аккуратный вырез камеры / динамический остров сверху для реалистичных пропорций
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 8.dp)
+                    .width(42.dp)
+                    .height(10.dp)
+                    .clip(CircleShape)
+                    .background(animSurfaceHigh)
+            )
 
-            NowPlayingStyle.CARD -> {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceHigh))
-                        Box(Modifier.width(58.dp).height(14.dp).clip(CircleShape).background(animSurfaceHigh))
-                        Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceHigh))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(108.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(animSurfaceHigh)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(Modifier.width(74.dp).height(9.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.75f)))
-                                Box(Modifier.width(48.dp).height(6.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.5f)))
-                            }
-                            Box(Modifier.size(16.dp).clip(CircleShape).background(animPrimaryCont))
-                        }
-                        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(animPrimary))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(22.dp).clip(RoundedCornerShape(8.dp)).background(animSurfaceHigh))
-                            Box(Modifier.size(30.dp).clip(CircleShape).background(animPrimary))
-                            Box(Modifier.size(22.dp).clip(RoundedCornerShape(8.dp)).background(animSurfaceHigh))
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(22.dp)
-                                .clip(CircleShape)
-                                .background(animSurfaceHigh)
-                                .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(Modifier.weight(1f).height(12.dp).clip(CircleShape).background(animSecondaryCont))
-                                Box(Modifier.weight(1f).height(12.dp).clip(CircleShape).background(animSecondaryCont))
-                                Box(Modifier.weight(1f).height(12.dp).clip(CircleShape).background(animPrimary))
-                            }
-                        }
-                    }
-                }
-            }
-
-            NowPlayingStyle.EXPRESSIVE -> {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceHigh))
-                        Box(Modifier.width(44.dp).height(10.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.7f)))
-                        Box(Modifier.size(16.dp).clip(CircleShape).background(animPrimaryCont))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(114.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(animSurfaceHigh)
-                            .padding(8.dp),
-                        contentAlignment = Alignment.BottomCenter
-                    ) {
+            AnimatedContent(
+                targetState = playerStyle,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)))
+                        .togetherWith(fadeOut(tween(150)))
+                },
+                label = "mockupPlayerStyle"
+            ) { animatedStyle ->
+                when (animatedStyle) {
+                    NowPlayingStyle.FULL_BLEED -> {
                         Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(205.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(animPrimary.copy(alpha = 0.72f), animSurfaceLow)
+                                        )
+                                    )
+                                    .padding(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                    Box(Modifier.width(62.dp).height(15.dp).clip(CircleShape).background(animSurfaceHigh))
+                                    Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.width(108.dp).height(11.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.78f)))
+                                Box(Modifier.width(72.dp).height(8.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.5f)))
+                                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(animPrimary))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(Modifier.size(26.dp).clip(RoundedCornerShape(9.dp)).background(animSurfaceHigh))
+                                    Box(Modifier.size(36.dp).clip(CircleShape).background(animPrimary))
+                                    Box(Modifier.size(26.dp).clip(RoundedCornerShape(9.dp)).background(animSurfaceHigh))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(Modifier.weight(1f).height(20.dp).clip(CircleShape).background(animSecondaryCont))
+                                    Box(Modifier.weight(1f).height(20.dp).clip(CircleShape).background(animSecondaryCont))
+                                }
+                            }
+                        }
+                    }
+
+                    NowPlayingStyle.CARD -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.width(66.dp).height(15.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(156.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(animSurfaceHigh)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(Modifier.width(86.dp).height(10.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.78f)))
+                                        Box(Modifier.width(56.dp).height(7.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.5f)))
+                                    }
+                                    Box(Modifier.size(18.dp).clip(CircleShape).background(animPrimaryCont))
+                                }
+                                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(animPrimary))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(Modifier.size(26.dp).clip(RoundedCornerShape(9.dp)).background(animSurfaceHigh))
+                                    Box(Modifier.size(36.dp).clip(CircleShape).background(animPrimary))
+                                    Box(Modifier.size(26.dp).clip(RoundedCornerShape(9.dp)).background(animSurfaceHigh))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(Modifier.weight(1f).height(20.dp).clip(CircleShape).background(animSecondaryCont))
+                                    Box(Modifier.weight(1f).height(20.dp).clip(CircleShape).background(animSecondaryCont))
+                                }
+                            }
+                        }
+                    }
+
+                    NowPlayingStyle.EXPRESSIVE, NowPlayingStyle.EXPRESSIVE_COMPACT -> {
+                        val isCompact = animatedStyle == NowPlayingStyle.EXPRESSIVE_COMPACT
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.width(50.dp).height(10.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.7f)))
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animPrimaryCont))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(if (isCompact) 196.dp else 160.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(animSurfaceHigh)
+                                    .padding(10.dp),
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(Modifier.width(92.dp).height(9.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.8f)))
+                                    Box(Modifier.width(54.dp).height(11.dp).clip(CircleShape).background(animPrimaryCont))
+                                }
+                            }
+                            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(animPrimary))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .clip(CircleShape)
+                                    .background(animSurfaceHigh)
+                                    .padding(horizontal = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(Modifier.size(24.dp).clip(CircleShape).background(animTertiaryCont))
+                                    Box(Modifier.size(15.dp).clip(CircleShape).background(animSurfaceContainer))
+                                    Box(Modifier.width(32.dp).height(24.dp).clip(CircleShape).background(animPrimary))
+                                    Box(Modifier.size(15.dp).clip(CircleShape).background(animSurfaceContainer))
+                                    Box(Modifier.size(24.dp).clip(CircleShape).background(animTertiaryCont))
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(Modifier.weight(1f).height(20.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.weight(1f).height(20.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.weight(1f).height(20.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                            if (!isCompact) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(Modifier.weight(1f).height(28.dp).clip(CircleShape).background(animPrimaryCont))
+                                    Box(Modifier.weight(1f).height(28.dp).clip(CircleShape).background(animPrimaryCont))
+                                }
+                            }
+                        }
+                    }
+
+                    NowPlayingStyle.ORBIT -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Box(Modifier.width(82.dp).height(8.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.78f)))
-                            Box(Modifier.width(44.dp).height(10.dp).clip(CircleShape).background(animPrimaryCont))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.width(64.dp).height(14.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(136.dp)
+                                    .border(3.dp, animPrimary.copy(alpha = 0.45f), CircleShape)
+                                    .padding(14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(Modifier.fillMaxSize().clip(CircleShape).background(animPrimaryCont))
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(animPrimary)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.width(74.dp).height(10.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.8f)))
+                                Box(Modifier.width(46.dp).height(12.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(24.dp).clip(RoundedCornerShape(9.dp)).background(animSurfaceHigh))
+                                Box(Modifier.size(36.dp).clip(CircleShape).background(animPrimary))
+                                Box(Modifier.size(24.dp).clip(RoundedCornerShape(9.dp)).background(animSurfaceHigh))
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                repeat(4) {
+                                    Box(Modifier.weight(1f).height(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                }
+                            }
                         }
                     }
-                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(animPrimary))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp)
-                            .clip(CircleShape)
-                            .background(animSurfaceHigh)
-                            .padding(horizontal = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+
+                    NowPlayingStyle.MATERIAL_CLEAN -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.width(54.dp).height(10.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.45f)))
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                            Box(Modifier.size(134.dp).clip(CircleShape).background(animPrimaryCont))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(Modifier.width(88.dp).height(11.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.8f)))
+                                        Box(Modifier.width(56.dp).height(7.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.5f)))
+                                    }
+                                    Box(Modifier.size(22.dp).clip(CircleShape).background(animPrimaryCont))
+                                }
+                                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(animPrimary))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(12.dp)).background(animSecondaryCont))
+                                Box(Modifier.weight(1.3f).height(38.dp).clip(CircleShape).background(animPrimary))
+                                Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(12.dp)).background(animSecondaryCont))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(126.dp)
+                                    .height(26.dp)
+                                    .clip(CircleShape)
+                                    .background(animSurfaceHigh)
+                                    .padding(4.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animPrimary))
+                            }
+                        }
+                    }
+
+                    NowPlayingStyle.VISUALIZER -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(160.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf(42.dp, 78.dp, 118.dp, 92.dp, 64.dp, 108.dp, 84.dp, 52.dp).forEachIndexed { i, h ->
+                                        Box(
+                                            Modifier.width(5.dp).height(h).clip(CircleShape)
+                                                .background(if (i < 4) animPrimary else animSurfaceHigh)
+                                        )
+                                    }
+                                }
+                                Box(Modifier.size(86.dp).clip(CircleShape).background(animPrimaryCont))
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.width(78.dp).height(11.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.8f)))
+                                Box(Modifier.width(56.dp).height(7.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.5f)))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(30.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.size(38.dp).clip(CircleShape).background(animPrimary))
+                                Box(Modifier.size(30.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                repeat(5) { idx ->
+                                    Box(
+                                        Modifier.size(22.dp).clip(CircleShape)
+                                            .background(if (idx == 2) animPrimaryCont else animSurfaceHigh)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    NowPlayingStyle.THUMB_RAIL -> {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(Modifier.size(22.dp).clip(CircleShape).background(animTertiaryCont))
-                            Box(Modifier.size(14.dp).clip(CircleShape).background(animSurfaceContainer))
-                            Box(Modifier.width(28.dp).height(22.dp).clip(CircleShape).background(animPrimary))
-                            Box(Modifier.size(14.dp).clip(CircleShape).background(animSurfaceContainer))
-                            Box(Modifier.size(22.dp).clip(CircleShape).background(animTertiaryCont))
+                            Column(
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(animPrimaryCont)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.width(72.dp).height(10.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.8f)))
+                                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(animPrimary))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(104.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(animSurfaceContainer)
+                                        .padding(8.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Box(Modifier.width(44.dp).height(5.dp).clip(CircleShape).background(animPrimary))
+                                        Box(Modifier.width(74.dp).height(7.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.45f)))
+                                        Box(Modifier.width(82.dp).height(8.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.85f)))
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(animSurfaceHigh)
+                                    .padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                repeat(3) {
+                                    Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceContainer))
+                                }
+                                Box(Modifier.width(22.dp).height(38.dp).clip(CircleShape).background(animPrimary))
+                                repeat(3) {
+                                    Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceContainer))
+                                }
+                            }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(Modifier.weight(1f).height(26.dp).clip(CircleShape).background(animPrimaryCont))
-                        Box(Modifier.weight(1f).height(26.dp).clip(CircleShape).background(animPrimaryCont))
+
+                    NowPlayingStyle.APPLE_MUSIC -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(Modifier.width(26.dp).height(3.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.4f)))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(animSurfaceHigh)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Box(Modifier.width(74.dp).height(10.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.85f)))
+                                        Box(Modifier.width(46.dp).height(7.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.55f)))
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceHigh))
+                                        Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceHigh))
+                                    }
+                                }
+                                Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(animPrimary))
+                                Box(Modifier.align(Alignment.CenterHorizontally).width(42.dp).height(10.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.7f)))
+                                Box(Modifier.size(24.dp).clip(CircleShape).background(animOnSurface))
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.7f)))
+                            }
+                            Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.45f)))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                                Box(Modifier.size(14.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.size(14.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.size(14.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                        }
+                    }
+
+                    NowPlayingStyle.HIFI_RACK -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                                Box(Modifier.width(54.dp).height(10.dp).clip(CircleShape).background(animOnSurfaceVar.copy(alpha = 0.5f)))
+                                Box(Modifier.size(18.dp).clip(CircleShape).background(animSurfaceHigh))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(54.dp).clip(CircleShape).background(animPrimaryCont))
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box(Modifier.width(68.dp).height(10.dp).clip(CircleShape).background(animOnSurface.copy(alpha = 0.8f)))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(Modifier.size(16.dp).clip(CircleShape).background(animPrimary))
+                                        Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceHigh))
+                                        Box(Modifier.size(16.dp).clip(CircleShape).background(animSurfaceHigh))
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(74.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(animSurfaceContainer)
+                                    .padding(8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    listOf(18.dp, 36.dp, 26.dp, 46.dp, 30.dp, 22.dp, 40.dp, 28.dp, 18.dp).forEachIndexed { idx, h ->
+                                        Box(Modifier.width(4.dp).height(h).clip(CircleShape).background(if (idx < 4) animPrimary else animSurfaceHigh))
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(animSurfaceContainer)
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Box(Modifier.size(20.dp).clip(CircleShape).background(animPrimary))
+                                    Box(Modifier.size(20.dp).clip(CircleShape).background(animSurfaceHigh))
+                                    Box(Modifier.size(20.dp).clip(CircleShape).background(animSurfaceHigh))
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp)).background(animSecondaryCont))
+                                Box(Modifier.weight(1.2f).height(34.dp).clip(RoundedCornerShape(14.dp)).background(animPrimary))
+                                Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp)).background(animSecondaryCont))
+                            }
+                            Box(Modifier.fillMaxWidth().height(24.dp).clip(CircleShape).background(animSurfaceHigh))
+                        }
                     }
                 }
             }
-        }
         }
     }
 }

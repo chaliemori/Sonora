@@ -47,7 +47,32 @@ enum class PaletteStyle(
 enum class NowPlayingStyle(val title: String, val subtitle: String) {
     FULL_BLEED("На весь экран", "Полноэкранная обложка с блюром и переходом"),
     CARD("Карточка (классика)", "Квадратная обложка с кнопками снизу"),
-    EXPRESSIVE("Expressive (новый)", "Обложка с инфо внутри, ±10с и нижними плашками")
+    EXPRESSIVE("Expressive", "Обложка с инфо внутри, ±10с и нижними плашками"),
+    EXPRESSIVE_COMPACT("Expressive Компакт", "Облегчённый Expressive без двух нижних плашек"),
+    ORBIT("Орбита", "Волнистая обложка с круговым прогрессом и орбитой"),
+    MATERIAL_CLEAN("Material Minimal", "Волнистая обложка, крупный транспорт и капсула снизу"),
+    VISUALIZER("Визуализатор", "Живой спектр позади обложки и 5 кнопок снизу"),
+    THUMB_RAIL("Рейка под палец", "Карточка текста слева и вертикальная рейка справа"),
+    HIFI_RACK("Hi-Fi тракт", "Вейвформа, цепочка тракта сигнала и аудиофильский блок"),
+    APPLE_MUSIC("Apple Music (Beta)", "Классический минимализм с обложкой, громкостью и Lossless-бейджем")
+}
+
+enum class SeekbarStyle(val title: String, val subtitle: String) {
+    WAVY("Волнистая (M3 Expressive)", "Живая синусоида во время воспроизведения"),
+    STRAIGHT("Прямая полоса", "Классический ровный прогресс-бар без волны")
+}
+
+enum class CoverShapeStyle(val title: String) {
+    COOKIE_12("Волна 12"),
+    FLOWER_8("Цветок 8"),
+    SUNNY_16("Солнце 16"),
+    SQUIRCLE("Сквиркл"),
+    CIRCLE("Круг"),
+    DIAMOND("Ромб"),
+    HEXAGON("Гексагон"),
+    OCTAGON("Октагон"),
+    ARCH("Арка"),
+    LEAF("Лепесток")
 }
 
 enum class LyricsStyle(val title: String, val subtitle: String) {
@@ -190,8 +215,22 @@ fun MusicPlayerTheme(
         surfaceContainerHighest = sfHighest
     )
 
+    val fontCtx = LocalContext.current
+    SonoraFontManager.ensureLoaded(fontCtx)
+    val appTypography = androidx.compose.runtime.remember(
+        SonoraFontManager.fontMode,
+        SonoraFontManager.fontRevision
+    ) {
+        SonoraFontManager.resolveTypography(
+            context = fontCtx,
+            mode = SonoraFontManager.fontMode,
+            revision = SonoraFontManager.fontRevision
+        )
+    }
+
     MaterialTheme(
         colorScheme = animatedScheme,
+        typography = appTypography,
         content = content
     )
 }

@@ -310,6 +310,13 @@ class MainActivity : ComponentActivity() {
                     } ?: NowPlayingStyle.CARD
                 )
             }
+            var coverShapeStyle by remember {
+                mutableStateOf(
+                    prefs.getString("cover_shape_style", null)?.let { saved ->
+                        com.example.musicplayer.ui.theme.CoverShapeStyle.entries.firstOrNull { it.name == saved }
+                    } ?: com.example.musicplayer.ui.theme.CoverShapeStyle.COOKIE_12
+                )
+            }
             var lyricsStyle by remember {
                 mutableStateOf(
                     prefs.getString("lyrics_style", null)?.let { saved ->
@@ -629,8 +636,7 @@ class MainActivity : ComponentActivity() {
                         Lifecycle.Event.ON_RESUME -> {
                             val hasPerm = ContextCompat.checkSelfPermission(context, audioPermission) ==
                                 PackageManager.PERMISSION_GRANTED
-                            val stale = System.currentTimeMillis() - lastScanFinishedAtMs > 12_000L
-                            if (autoRefreshLibrary && !isScanning && (hasPerm || selectedFolderUris.isNotEmpty()) && (mediaStoreDirty || stale)) {
+                            if (autoRefreshLibrary && !isScanning && (hasPerm || selectedFolderUris.isNotEmpty()) && (mediaStoreDirty || tracks.isEmpty())) {
                                 triggerScan(folders = selectedFolderUris, forceClearCovers = false)
                             }
                         }
@@ -826,6 +832,15 @@ class MainActivity : ComponentActivity() {
                     }
                     delay(1000L)
                     sleepTimerRemainingSec = (sleepTimerRemainingSec ?: break) - 1
+                }
+            }
+
+            LaunchedEffect(currentTrack?.id, isPlaying) {
+                val playedTrack = currentTrack ?: return@LaunchedEffect
+                if (!isPlaying) return@LaunchedEffect
+                delay(10_000L)
+                if (isPlaying && currentTrack?.id == playedTrack.id) {
+                    com.example.musicplayer.data.PlaybackHistoryManager.recordPlayback(context, playedTrack)
                 }
             }
 
@@ -1474,6 +1489,7 @@ class MainActivity : ComponentActivity() {
                                     repeatMode = repeatMode,
                                     monetMode = monetMode,
                                     playerStyle = playerStyle,
+                                    coverShapeStyle = coverShapeStyle,
                                     lyricsStyle = lyricsStyle,
                                     openProgressProvider = { playerOpenProgress.value },
                                     originCoverRect = originCoverRect,

@@ -11,7 +11,10 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 
 /**
  * Единые физические кривые и хелперы анимаций Sonora в стиле Comp_1.mp4:
@@ -58,4 +61,32 @@ fun Modifier.sonoraPressScale(
         scaleX = scale
         scaleY = scale
     }
+}
+
+/**
+ * Пружинный морфинг масштаба и скругления (Material Expressive 3) для интерактивных кнопок.
+ */
+fun Modifier.sonoraMorphPress(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.93f,
+    restingCornerDp: Float = 24f,
+    pressedCornerDp: Float = 12f
+): Modifier = composed {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = SonoraMotion.tactileSpring(dampingRatio = 0.68f, stiffness = 460f),
+        label = "sonoraMorphScale"
+    )
+    val corner by animateFloatAsState(
+        targetValue = if (pressed) pressedCornerDp else restingCornerDp,
+        animationSpec = SonoraMotion.tactileSpring(dampingRatio = 0.72f, stiffness = 480f),
+        label = "sonoraMorphCorner"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clip(RoundedCornerShape(corner.dp))
 }

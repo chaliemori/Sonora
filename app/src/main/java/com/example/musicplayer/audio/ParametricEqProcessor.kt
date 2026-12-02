@@ -69,7 +69,8 @@ internal data class ParametricSnapshot(
     val bands: List<ParametricBand>,
     val channelBalance: Float = 0f,
     val stereoWidth: Float = 1f,
-    val monoAudio: Boolean = false
+    val monoAudio: Boolean = false,
+    val volumeNormalization: Boolean = false
 )
 
 object ParametricEqController {
@@ -84,6 +85,7 @@ object ParametricEqController {
     private const val KEY_BALANCE = "dsp_channel_balance"
     private const val KEY_STEREO_WIDTH = "dsp_stereo_width"
     private const val KEY_MONO = "dsp_mono_audio"
+    private const val KEY_NORM = "dsp_volume_normalization"
 
     const val MIN_BANDS = 3
     const val MAX_BANDS = 10
@@ -113,6 +115,9 @@ object ParametricEqController {
         private set
 
     var monoAudio by mutableStateOf(false)
+        private set
+
+    var volumeNormalization by mutableStateOf(false)
         private set
 
     var revision by mutableIntStateOf(0)
@@ -292,6 +297,7 @@ object ParametricEqController {
             channelBalance = prefs.getFloat(KEY_BALANCE, 0f).coerceIn(-1f, 1f)
             stereoWidth = prefs.getFloat(KEY_STEREO_WIDTH, 1f).coerceIn(0f, 1.8f)
             monoAudio = prefs.getBoolean(KEY_MONO, false)
+            volumeNormalization = prefs.getBoolean(KEY_NORM, false)
             loaded = true
             publishSnapshot()
         }
@@ -318,6 +324,14 @@ object ParametricEqController {
         monoAudio = mono
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_MONO, mono).apply()
+        publishSnapshot()
+    }
+
+    fun setVolumeNormalization(context: Context, enabled: Boolean) {
+        ensureLoaded(context)
+        volumeNormalization = enabled
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_NORM, enabled).apply()
         publishSnapshot()
     }
 
@@ -586,7 +600,8 @@ object ParametricEqController {
             bands = bands.toList(),
             channelBalance = channelBalance,
             stereoWidth = stereoWidth,
-            monoAudio = monoAudio
+            monoAudio = monoAudio,
+            volumeNormalization = volumeNormalization
         )
     }
 
@@ -716,6 +731,8 @@ class ParametricEqAudioProcessor : BaseAudioProcessor() {
     private var z2: DoubleArray = DoubleArray(0)
     private var lastChannelCount = 0
     private var lastSampleRate = 0
+    private var rmsEnergySq = 0.045
+    private var currentNormGain = 1.0
 
     override fun onConfigure(
         inputAudioFormat: AudioProcessor.AudioFormat
@@ -730,6 +747,8 @@ class ParametricEqAudioProcessor : BaseAudioProcessor() {
     override fun onFlush() {
         z1.fill(0.0)
         z2.fill(0.0)
+        rmsEnergySq = 0.045
+        currentNormGain = 1.0
     }
 
     override fun onReset() {
@@ -766,11 +785,11 @@ class ParametricEqAudioProcessor : BaseAudioProcessor() {
         val channelCount = inputAudioFormat.channelCount.coerceAtLeast(1)
         val sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
 
-        val hasSpatialDsp = channelCount == 2 && (
+        val hasSpatialDsp = snap.volumeNormalization || (channelCount == 2 && (
             snap.monoAudio ||
                 abs(snap.channelBalance) > 0.01f ||
                 abs(snap.stereoWidth - 1f) > 0.01f
-            )
+            ))
 
         if (!snap.enabled && !hasSpatialDsp) {
             val out = replaceOutputBuffer(remaining)
@@ -845,6 +864,16 @@ class ParametricEqAudioProcessor : BaseAudioProcessor() {
                     }
                     l *= leftGain
                     r *= rightGain
+                    if (snap.volumeNormalization) {
+                        val energy = 0.5 * (l * l + r * r)
+                        rmsEnergySq = rmsEnergySq * 0.9994 + energy * 0.0006
+                        val rms = sqrt(rmsEnergySq.coerceAtLeast(1e-8))
+                        val desiredGain = if (rms > 0.005) (0.21 / rms).coerceIn(0.32, 2.45) else 1.0
+                        val rate = if (desiredGain < currentNormGain) 0.0018 else 0.00025
+                        currentNormGain += (desiredGain - currentNormGain) * rate
+                        l = softLimitSample(l * currentNormGain)
+                        r = softLimitSample(r * currentNormGain)
+                    }
                     out.putFloat(l.coerceIn(-1.0, 1.0).toFloat())
                     out.putFloat(r.coerceIn(-1.0, 1.0).toFloat())
                 }
@@ -904,6 +933,16 @@ class ParametricEqAudioProcessor : BaseAudioProcessor() {
                     }
                     l *= leftGain
                     r *= rightGain
+                    if (snap.volumeNormalization) {
+                        val energy = 0.5 * (l * l + r * r)
+                        rmsEnergySq = rmsEnergySq * 0.9994 + energy * 0.0006
+                        val rms = sqrt(rmsEnergySq.coerceAtLeast(1e-8))
+                        val desiredGain = if (rms > 0.005) (0.21 / rms).coerceIn(0.32, 2.45) else 1.0
+                        val rate = if (desiredGain < currentNormGain) 0.0018 else 0.00025
+                        currentNormGain += (desiredGain - currentNormGain) * rate
+                        l = softLimitSample(l * currentNormGain)
+                        r = softLimitSample(r * currentNormGain)
+                    }
                     out.putShort((l * 32767.0).coerceIn(-32768.0, 32767.0).toInt().toShort())
                     out.putShort((r * 32767.0).coerceIn(-32768.0, 32767.0).toInt().toShort())
                 }
@@ -930,5 +969,13 @@ class ParametricEqAudioProcessor : BaseAudioProcessor() {
         }
 
         out.flip()
+    }
+
+    private fun softLimitSample(x: Double): Double {
+        val ax = abs(x)
+        if (ax <= 0.88) return x
+        val sign = if (x >= 0.0) 1.0 else -1.0
+        val over = ax - 0.88
+        return sign * (0.88 + 0.12 * (over / (over + 0.12)))
     }
 }
