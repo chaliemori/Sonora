@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -157,6 +158,9 @@ fun SettingsScreen(
     onSelectCustomColor: (Color) -> Unit,
     onAddFolderClick: () -> Unit = {},
     onRemoveFolderClick: (Uri) -> Unit = {},
+    importedUris: List<Uri> = emptyList(),
+    onImportFilesClick: () -> Unit = {},
+    onRemoveImportedUri: (Uri) -> Unit = {},
     onOpenFolderTracks: (String, List<LocalTrack>) -> Unit = { _, _ -> },
     onRefreshLibrary: () -> Unit,
     onClearCoverCache: () -> Unit
@@ -175,18 +179,7 @@ fun SettingsScreen(
         targetState = currentSection,
         transitionSpec = {
             val forward = targetState != SettingsSection.MAIN
-            val dir = if (forward) 1 else -1
-            (slideInHorizontally(
-                animationSpec = SonoraMotion.emphasizedTween(360),
-                initialOffsetX = { (it * 0.20f * dir).toInt() }
-            ) + fadeIn(SonoraMotion.emphasizedTween(280)) +
-                scaleIn(initialScale = 0.965f, animationSpec = SonoraMotion.emphasizedTween(320)))
-                .togetherWith(
-                    slideOutHorizontally(
-                        animationSpec = tween(220, easing = SonoraMotion.EmphasizedAccelerate),
-                        targetOffsetX = { (-it * 0.14f * dir).toInt() }
-                    ) + fadeOut(tween(160)) + scaleOut(targetScale = 0.965f, animationSpec = tween(180))
-                )
+            SonoraMotion.spatialSlideFade(if (forward) 1 else -1)
         },
         label = "settingsSubMenu"
     ) { section ->
@@ -348,17 +341,17 @@ fun SettingsScreen(
                                                 )
                                                 val swatchScale by animateFloatAsState(
                                                     targetValue = if (isSelected) 1.07f else 1f,
-                                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+                                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 336f),
                                                     label = "paletteSwatchScale"
                                                 )
                                                 val borderW by animateDpAsState(
                                                     targetValue = if (isSelected) 2.5.dp else 1.dp,
-                                                    animationSpec = tween(180),
+                                                    animationSpec = SonoraMotion.emphasizedTween(180 + 100),
                                                     label = "paletteBorderW"
                                                 )
                                                 val borderColor by animateColorAsState(
                                                     targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                                    animationSpec = tween(200),
+                                                    animationSpec = SonoraMotion.emphasizedTween(200 + 100),
                                                     label = "paletteBorderColor"
                                                 )
                                                 Box(
@@ -624,22 +617,22 @@ fun SettingsScreen(
                                             }
                                             val modeScale by animateFloatAsState(
                                                 targetValue = if (isSelected) 1.06f else 1f,
-                                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+                                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 336f),
                                                 label = "monetModeScale"
                                             )
                                             val modeBorderW by animateDpAsState(
                                                 targetValue = if (isSelected) 2.5.dp else 1.dp,
-                                                animationSpec = tween(180),
+                                                animationSpec = SonoraMotion.emphasizedTween(180 + 100),
                                                 label = "monetModeBorderW"
                                             )
                                             val modeBorderColor by animateColorAsState(
                                                 targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                                animationSpec = tween(200),
+                                                animationSpec = SonoraMotion.emphasizedTween(200 + 100),
                                                 label = "monetModeBorderColor"
                                             )
                                             val modeLabelColor by animateColorAsState(
                                                 targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                animationSpec = tween(180),
+                                                animationSpec = SonoraMotion.emphasizedTween(180 + 100),
                                                 label = "monetModeLabelColor"
                                             )
                                             Column(
@@ -688,22 +681,22 @@ fun SettingsScreen(
                                                 customSeedColor.toArgb() == swatchColor.toArgb()
                                             val swatchScale by animateFloatAsState(
                                                 targetValue = if (isChosen) 1.06f else 1f,
-                                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+                                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 336f),
                                                 label = "customSwatchScale"
                                             )
                                             val swatchBorderW by animateDpAsState(
                                                 targetValue = if (isChosen) 2.5.dp else 1.dp,
-                                                animationSpec = tween(180),
+                                                animationSpec = SonoraMotion.emphasizedTween(180 + 100),
                                                 label = "customSwatchBorderW"
                                             )
                                             val swatchBorderColor by animateColorAsState(
                                                 targetValue = if (isChosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                                animationSpec = tween(200),
+                                                animationSpec = SonoraMotion.emphasizedTween(200 + 100),
                                                 label = "customSwatchBorderColor"
                                             )
                                             val swatchLabelColor by animateColorAsState(
                                                 targetValue = if (isChosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                animationSpec = tween(180),
+                                                animationSpec = SonoraMotion.emphasizedTween(180 + 100),
                                                 label = "customSwatchLabelColor"
                                             )
                                             Column(
@@ -818,17 +811,17 @@ fun SettingsScreen(
                                         val rowBg by animateColorAsState(
                                             targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
                                             else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f),
-                                            animationSpec = tween(200),
+                                            animationSpec = SonoraMotion.emphasizedTween(200 + 100),
                                             label = "playerStyleBg"
                                         )
                                         val rowBorderW by animateDpAsState(
                                             targetValue = if (selected) 1.5.dp else 0.dp,
-                                            animationSpec = tween(180),
+                                            animationSpec = SonoraMotion.emphasizedTween(180 + 100),
                                             label = "playerStyleBorderW"
                                         )
                                         val rowBorderColor by animateColorAsState(
                                             targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                            animationSpec = tween(200),
+                                            animationSpec = SonoraMotion.emphasizedTween(200 + 100),
                                             label = "playerStyleBorderColor"
                                         )
                                         Row(
@@ -1124,17 +1117,17 @@ fun SettingsScreen(
                                         val lyricsBg by animateColorAsState(
                                             targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
                                             else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f),
-                                            animationSpec = tween(200),
+                                            animationSpec = SonoraMotion.emphasizedTween(200 + 100),
                                             label = "lyricsStyleBg"
                                         )
                                         val lyricsBorderW by animateDpAsState(
                                             targetValue = if (selected) 1.5.dp else 0.dp,
-                                            animationSpec = tween(180),
+                                            animationSpec = SonoraMotion.emphasizedTween(180 + 100),
                                             label = "lyricsStyleBorderW"
                                         )
                                         val lyricsBorderColor by animateColorAsState(
                                             targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                            animationSpec = tween(200),
+                                            animationSpec = SonoraMotion.emphasizedTween(200 + 100),
                                             label = "lyricsStyleBorderColor"
                                         )
                                         Row(
@@ -1196,7 +1189,7 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = "Sonora передаёт ID аудиосессии системе — сторонние эквалайзеры (Wavelet, Poweramp EQ, системный DSP) подхватывают звук автоматически.",
+                                        text = "Про-режим с параметрическими полосами (до 16), своим лимитом усиления, авто-запасом громкости, сатурацией и кроссфидом. Плюс классический системный эквалайзер и ID аудиосессии для Wavelet/Poweramp EQ.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1310,29 +1303,98 @@ fun SettingsScreen(
 
                     SettingsSection.FOLDERS -> {
                         item(key = "folders_actions") {
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Button(
-                                    onClick = onAddFolderClick,
-                                    modifier = Modifier.weight(1f),
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Добавить папку", maxLines = 1)
+                                    Button(
+                                        onClick = onAddFolderClick,
+                                        modifier = Modifier.weight(1f),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Добавить папку", maxLines = 1)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onRefreshLibrary,
+                                        modifier = Modifier.weight(1f),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Обновить", maxLines = 1)
+                                    }
                                 }
-                                FilledTonalButton(
-                                    onClick = onRefreshLibrary,
-                                    modifier = Modifier.weight(1f),
+                                Button(
+                                    onClick = onImportFilesClick,
+                                    modifier = Modifier.fillMaxWidth(),
                                     shape = CircleShape,
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Обновить", maxLines = 1)
+                                    Text("Добавить аудиофайлы с устройства", maxLines = 1)
+                                }
+                                Text(
+                                    text = "Отдельные аудиофайлы с телефона — например, из загрузок или мессенджеров. Также можно поделиться аудиофайлами в Sonora из другого приложения.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (importedUris.isNotEmpty()) {
+                            item(key = "imported_files_header") {
+                                Text(
+                                    text = "Добавленные вручную (${importedUris.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            items(importedUris, key = { "imp_$it" }) { importedUri ->
+                                val fileName = remember(importedUri) {
+                                    importedUri.lastPathSegment?.substringAfterLast('/') ?: "Файл"
+                                }
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.AudioFile, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = fileName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "Импортированный трек",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                        IconButton(onClick = { onRemoveImportedUri(importedUri) }) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Убрать из импорта")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1747,7 +1809,7 @@ private fun SettingsCategoryCard(
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.98f else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 350f),
         label = "settingsCategoryScale"
     )
     Surface(
@@ -1881,16 +1943,16 @@ fun PlayerThemePreviewMockup(
         coverAccent = coverAccent,
         customSeedColor = customSeedColor
     )
-    val animPrimary by animateColorAsState(targetScheme.primary, tween(260), label = "mockupPrimary")
-    val animSurfaceLow by animateColorAsState(targetScheme.surfaceContainerLow, tween(260), label = "mockupSurfaceLow")
-    val animSurfaceHigh by animateColorAsState(targetScheme.surfaceContainerHighest, tween(260), label = "mockupSurfaceHigh")
-    val animOutlineVar by animateColorAsState(targetScheme.outlineVariant, tween(260), label = "mockupOutlineVar")
-    val animPrimaryCont by animateColorAsState(targetScheme.primaryContainer, tween(260), label = "mockupPrimaryCont")
-    val animSecondaryCont by animateColorAsState(targetScheme.secondaryContainer, tween(260), label = "mockupSecondaryCont")
-    val animTertiaryCont by animateColorAsState(targetScheme.tertiaryContainer, tween(260), label = "mockupTertiaryCont")
-    val animOnSurface by animateColorAsState(targetScheme.onSurface, tween(260), label = "mockupOnSurface")
-    val animOnSurfaceVar by animateColorAsState(targetScheme.onSurfaceVariant, tween(260), label = "mockupOnSurfaceVar")
-    val animSurfaceContainer by animateColorAsState(targetScheme.surfaceContainer, tween(260), label = "mockupSurfaceCont")
+    val animPrimary by animateColorAsState(targetScheme.primary, SonoraMotion.emphasizedTween(260 + 100), label = "mockupPrimary")
+    val animSurfaceLow by animateColorAsState(targetScheme.surfaceContainerLow, SonoraMotion.emphasizedTween(260 + 100), label = "mockupSurfaceLow")
+    val animSurfaceHigh by animateColorAsState(targetScheme.surfaceContainerHighest, SonoraMotion.emphasizedTween(260 + 100), label = "mockupSurfaceHigh")
+    val animOutlineVar by animateColorAsState(targetScheme.outlineVariant, SonoraMotion.emphasizedTween(260 + 100), label = "mockupOutlineVar")
+    val animPrimaryCont by animateColorAsState(targetScheme.primaryContainer, SonoraMotion.emphasizedTween(260 + 100), label = "mockupPrimaryCont")
+    val animSecondaryCont by animateColorAsState(targetScheme.secondaryContainer, SonoraMotion.emphasizedTween(260 + 100), label = "mockupSecondaryCont")
+    val animTertiaryCont by animateColorAsState(targetScheme.tertiaryContainer, SonoraMotion.emphasizedTween(260 + 100), label = "mockupTertiaryCont")
+    val animOnSurface by animateColorAsState(targetScheme.onSurface, SonoraMotion.emphasizedTween(260 + 100), label = "mockupOnSurface")
+    val animOnSurfaceVar by animateColorAsState(targetScheme.onSurfaceVariant, SonoraMotion.emphasizedTween(260 + 100), label = "mockupOnSurfaceVar")
+    val animSurfaceContainer by animateColorAsState(targetScheme.surfaceContainer, SonoraMotion.emphasizedTween(260 + 100), label = "mockupSurfaceCont")
 
     Box(
         modifier = modifier
@@ -1917,8 +1979,8 @@ fun PlayerThemePreviewMockup(
                 targetState = playerStyle,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 transitionSpec = {
-                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)))
-                        .togetherWith(fadeOut(tween(150)))
+                    (fadeIn(SonoraMotion.emphasizedTween(220 + 100)) + scaleIn(initialScale = 0.96f, animationSpec = SonoraMotion.emphasizedTween(220 + 100)))
+                        .togetherWith(fadeOut(SonoraMotion.emphasizedTween(150 + 100)))
                 },
                 label = "mockupPlayerStyle"
             ) { animatedStyle ->

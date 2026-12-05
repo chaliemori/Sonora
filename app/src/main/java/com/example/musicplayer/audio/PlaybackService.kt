@@ -6,9 +6,15 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -68,6 +74,8 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var crossfadeSec: Int = 0
     private var prefs: SharedPreferences? = null
+    private var audioManagerForRouting: AudioManager? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
         when (key) {
             "crossfade_sec" -> crossfadeSec = sp.getInt("crossfade_sec", 0).coerceIn(0, 12)
@@ -84,6 +92,8 @@ class PlaybackService : MediaSessionService() {
         val sp = getSharedPreferences("music_player_prefs", Context.MODE_PRIVATE)
         prefs = sp
         ParametricEqController.ensureLoaded(applicationContext)
+        ParametricEqController.onAudioOutputChanged(applicationContext)
+        registerOutputDeviceCallback()
         crossfadeSec = sp.getInt("crossfade_sec", 0).coerceIn(0, 12)
         sp.registerOnSharedPreferenceChangeListener(prefsListener)
 
@@ -466,7 +476,32 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun registerOutputDeviceCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                ParametricEqController.onAudioOutputChanged(applicationContext)
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                ParametricEqController.onAudioOutputChanged(applicationContext)
+            }
+        }
+        audioManagerForRouting = am
+        audioDeviceCallback = cb
+        am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+    }
+
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val cb = audioDeviceCallback
+            if (cb != null) {
+                audioManagerForRouting?.unregisterAudioDeviceCallback(cb)
+            }
+        }
+        audioDeviceCallback = null
+        audioManagerForRouting = null
         prefs?.unregisterOnSharedPreferenceChangeListener(prefsListener)
         crossfadeMonitorJob?.cancel()
         activeCrossfadeJob?.cancel()

@@ -144,7 +144,7 @@ object LyricsRepository {
             return@withContext LyricsLookupResult(lyrics = null, hadNetworkError = false)
         }
 
-        val phase1 = fetchAcrossAllProviders(candidates)
+        val phase1 = fetchAcrossAllProviders(track, candidates, strict = customQuery.isNullOrBlank())
         if (phase1.lyrics != null && !phase1.lyrics.isEmpty) {
             saveToCache(cacheFile, phase1.lyrics)
             return@withContext phase1
@@ -181,14 +181,16 @@ object LyricsRepository {
     ): TrackLyrics? = searchLyrics(context, track, forceRefresh, customQuery).lyrics
 
     private suspend fun fetchAcrossAllProviders(
-        candidates: List<QueryCandidate>
+        track: LocalTrack,
+        candidates: List<QueryCandidate>,
+        strict: Boolean
     ): LyricsLookupResult = coroutineScope {
         val primary = candidates.first()
         val relaxed = candidates.getOrNull(1)
 
-        val lrcMuxDeferred = async { fetchFromLrcMux(primary, relaxed) }
-        val lrcLibDeferred = async { fetchFromLrcLib(primary, relaxed) }
-        val kuGouDeferred = async { fetchFromKuGou(primary, relaxed) }
+        val lrcMuxDeferred = async { fetchFromLrcMux(track, primary, relaxed, strict) }
+        val lrcLibDeferred = async { fetchFromLrcLib(track, primary, relaxed, strict) }
+        val kuGouDeferred = async { fetchFromKuGou(track, primary, relaxed, strict) }
 
         val outcomes = listOf(
             lrcMuxDeferred.await(),
@@ -196,8 +198,13 @@ object LyricsRepository {
             kuGouDeferred.await()
         )
 
-        val validLyrics = outcomes.mapNotNull { it.lyrics?.takeIf { l -> !l.isEmpty } }
-        val sortedValid = validLyrics.sortedByDescending { lyricsPriorityScore(it) }
+        val validLyrics = outcomes.mapNotNull {
+            it.lyrics?.takeIf { l -> !l.isEmpty && passesDurationSanity(track, l) }
+        }
+        val fingerprintCounts = validLyrics.groupingBy { lyricsFingerprint(it) }.eachCount()
+        val sortedValid = validLyrics.sortedByDescending {
+            lyricsPriorityScore(it) + ((fingerprintCounts[lyricsFingerprint(it)] ?: 1) - 1) * 2_500
+        }
         val winner = sortedValid.firstOrNull()
         val hadNetworkErr = outcomes.all { it.lyrics == null && it.networkError }
 
@@ -246,14 +253,18 @@ object LyricsRepository {
         for (entry in reranked) {
             if (seenFingerprints.add(entry.first.fingerprint)) {
                 uniqueTop.add(entry)
-                if (uniqueTop.size >= 4) break
+                if (uniqueTop.size >= 6) break
             }
+        }
+
+        val confidentTop = uniqueTop.filter { (cand, score) ->
+            score >= 400 && isConfidentMatch(track, cand.artistName, cand.trackName, cand.durationSec)
         }
 
         val finalAlternatives = uniqueTop.mapIndexed { idx, (cand, _) ->
             if (idx == 0 && cand.artistName.isNotBlank() && cand.trackName.isNotBlank()) {
                 val upgraded = tryUpgradeViaLrcMux(cand.artistName, cand.trackName, durationSec)
-                if (upgraded != null &&
+                if (upgraded != null && passesDurationSanity(track, upgraded) &&
                     (upgraded.isWordSynced || (upgraded.isSynced && !cand.lyrics.isWordSynced))
                 ) {
                     upgraded.copy(source = "${upgraded.source} • ${cand.artistName}")
@@ -265,8 +276,11 @@ object LyricsRepository {
             }
         }
 
+        val winner = confidentTop.firstOrNull()?.let { (cand, _) ->
+            finalAlternatives.getOrNull(uniqueTop.indexOfFirst { it.first.fingerprint == cand.fingerprint })
+        }
         return@coroutineScope LyricsLookupResult(
-            lyrics = finalAlternatives.firstOrNull(),
+            lyrics = winner,
             hadNetworkError = false,
             checkedProviders = listOf("LRCLIB (по названию)", "KuGou (по названию)"),
             alternatives = finalAlternatives
@@ -534,6 +548,59 @@ object LyricsRepository {
         return (matches * 420).coerceAtMost(840)
     }
 
+    private fun isConfidentMatch(
+        track: LocalTrack,
+        candArtist: String,
+        candTitle: String,
+        candDurSec: Int
+    ): Boolean {
+        if (candTitle.isBlank()) return false
+        val expectedTitle = extractPureTitle(track, null)
+        if (!titleMatches(expectedTitle, candTitle) && !titleMatches(track.title, candTitle)) return false
+        if (!artistMatches(track, candArtist)) return false
+        return durationMatches((track.durationMs / 1000L).toInt(), candDurSec)
+    }
+
+    private fun titleMatches(expectedRaw: String, candTitle: String): Boolean {
+        val expected = normalizeForCompare(ALL_BRACKETS_REGEX.replace(expectedRaw, ""))
+        val actual = normalizeForCompare(ALL_BRACKETS_REGEX.replace(candTitle, ""))
+        if (expected.isBlank() || actual.isBlank()) return false
+        if (expected == actual) return true
+        if (expected.contains(actual) || actual.contains(expected)) return true
+        val expectedTokens = expected.split(' ').filter { it.length >= 3 }.toSet()
+        val actualTokens = actual.split(' ').filter { it.length >= 3 }.toSet()
+        if (expectedTokens.isEmpty() || actualTokens.isEmpty()) return false
+        val overlap = expectedTokens.intersect(actualTokens).size
+        return overlap * 2 >= expectedTokens.size.coerceAtLeast(actualTokens.size)
+    }
+
+    private fun artistMatches(track: LocalTrack, candArtist: String): Boolean {
+        val trackArtist = cleanUnknownArtist(cleanArtistBase(track.artist))
+        if (trackArtist.isBlank()) return true
+        if (candArtist.isBlank()) return false
+        val expected = normalizeForCompare(trackArtist)
+        val actual = normalizeForCompare(candArtist)
+        if (expected.isBlank()) return true
+        if (actual.isBlank()) return false
+        if (expected.contains(actual) || actual.contains(expected)) return true
+        val expectedTokens = expected.split(' ').filter { it.length >= 3 }.toSet()
+        val actualTokens = actual.split(' ').filter { it.length >= 3 }.toSet()
+        if (expectedTokens.isEmpty() || actualTokens.isEmpty()) return false
+        return expectedTokens.intersect(actualTokens).isNotEmpty()
+    }
+
+    private fun durationMatches(trackDurSec: Int, candDurSec: Int): Boolean {
+        if (trackDurSec <= 0 || candDurSec <= 0) return true
+        return abs(candDurSec - trackDurSec) <= 8
+    }
+
+    private fun passesDurationSanity(track: LocalTrack, lyrics: TrackLyrics): Boolean {
+        val durationMs = track.durationMs
+        if (durationMs <= 0L || lyrics.synced.isEmpty()) return true
+        val lastTime = lyrics.synced.maxOf { it.timeMs }
+        return lastTime <= durationMs + 8_000L
+    }
+
     private fun normalizeForCompare(raw: String): String {
         return raw.lowercase()
             .replace('ё', 'е')
@@ -654,7 +721,12 @@ object LyricsRepository {
 
     // ==================== 1. LRCMux (Deezer + KuGou + YouTube Music, word-level) ====================
 
-    private fun fetchFromLrcMux(primary: QueryCandidate, relaxed: QueryCandidate?): ProviderOutcome {
+    private fun fetchFromLrcMux(
+        track: LocalTrack,
+        primary: QueryCandidate,
+        relaxed: QueryCandidate?,
+        strict: Boolean
+    ): ProviderOutcome {
         var anyNetErr = false
 
         fun queryCandidate(cand: QueryCandidate): TrackLyrics? {
@@ -669,7 +741,9 @@ object LyricsRepository {
             }
             when (val res = httpGet(url, userAgent = "Sonora/1.2 (Android Music Player)")) {
                 is HttpResponseResult.Ok -> {
-                    parseLrcMuxJson(res.body)?.let { return it }
+                    parseLrcMuxJson(res.body)?.takeIf {
+                        !strict || passesDurationSanity(track, it)
+                    }?.let { return it }
                 }
                 is HttpResponseResult.NetworkFailure -> anyNetErr = true
                 is HttpResponseResult.HttpError -> Unit
@@ -762,7 +836,12 @@ object LyricsRepository {
 
     // ==================== 2. LRCLIB ====================
 
-    private fun fetchFromLrcLib(primary: QueryCandidate, relaxed: QueryCandidate?): ProviderOutcome {
+    private fun fetchFromLrcLib(
+        track: LocalTrack,
+        primary: QueryCandidate,
+        relaxed: QueryCandidate?,
+        strict: Boolean
+    ): ProviderOutcome {
         var anyNetErr = false
 
         if (primary.artist.isNotBlank() && primary.title.isNotBlank() && primary.durationSec > 0) {
@@ -775,8 +854,15 @@ object LyricsRepository {
             when (val res = httpGet(getUrl)) {
                 is HttpResponseResult.Ok -> {
                     try {
-                        parseLrcLibItem(JSONObject(res.body), "LRCLIB")?.takeIf { !it.isEmpty }?.let {
-                            return ProviderOutcome("LRCLIB", it, false)
+                        val obj = JSONObject(res.body)
+                        val respArtist = obj.optString("artistName", "").trim()
+                        val respTitle = obj.optString("trackName", "").trim()
+                        val respDur = obj.optDouble("duration", -1.0).toInt()
+                        val ok = !strict || isConfidentMatch(track, respArtist, respTitle, respDur)
+                        if (ok) {
+                            parseLrcLibItem(obj, "LRCLIB")?.takeIf { !it.isEmpty }?.let {
+                                return ProviderOutcome("LRCLIB", it, false)
+                            }
                         }
                     } catch (_: Exception) {
                     }
@@ -796,6 +882,8 @@ object LyricsRepository {
                     } catch (_: Exception) {
                         return null
                     }
+                    var bestStrict: TrackLyrics? = null
+                    var bestStrictScore = Int.MIN_VALUE
                     var bestSynced: TrackLyrics? = null
                     var bestSyncedDiff = Int.MAX_VALUE
                     var bestPlain: TrackLyrics? = null
@@ -810,6 +898,26 @@ object LyricsRepository {
                         val diff = if (durationSec > 0 && itemDur > 0) abs(itemDur - durationSec) else 0
                         if (durationSec > 0 && itemDur > 0 && diff > 25 && arr.length() > 1) continue
 
+                        if (strict) {
+                            val candArtist = item.optString("artistName", "").trim()
+                            val candTitle = item.optString("trackName", "").trim()
+                            if (!isConfidentMatch(track, candArtist, candTitle, itemDur)) continue
+                            val s = scoreCandidate(
+                                track = track,
+                                queryTitle = extractPureTitle(track, null),
+                                trackDurSec = durationSec,
+                                candArtist = candArtist,
+                                candTitle = candTitle,
+                                candDurSec = itemDur,
+                                lyrics = parsed
+                            )
+                            if (s > bestStrictScore) {
+                                bestStrictScore = s
+                                bestStrict = parsed
+                            }
+                            continue
+                        }
+
                         if (parsed.isSynced && diff < bestSyncedDiff) {
                             bestSynced = parsed
                             bestSyncedDiff = diff
@@ -818,7 +926,7 @@ object LyricsRepository {
                             bestPlainDiff = diff
                         }
                     }
-                    return bestSynced ?: bestPlain
+                    return bestStrict ?: if (strict) null else (bestSynced ?: bestPlain)
                 }
                 is HttpResponseResult.NetworkFailure -> anyNetErr = true
                 is HttpResponseResult.HttpError -> Unit
@@ -851,7 +959,12 @@ object LyricsRepository {
 
     // ==================== 3. KuGou Direct (KRC word-level + LRC fallback) ====================
 
-    private fun fetchFromKuGou(primary: QueryCandidate, relaxed: QueryCandidate?): ProviderOutcome {
+    private fun fetchFromKuGou(
+        track: LocalTrack,
+        primary: QueryCandidate,
+        relaxed: QueryCandidate?,
+        strict: Boolean
+    ): ProviderOutcome {
         var anyNetErr = false
 
         fun searchCandidate(cand: QueryCandidate): TrackLyrics? {
@@ -884,9 +997,23 @@ object LyricsRepository {
                     val itemDurSec = item.optInt("duration", 0)
                     val durMs = (itemDurSec.toLong() * 1000L).coerceAtLeast(cand.durationSec * 1000L)
                     val diff = if (cand.durationSec > 0 && itemDurSec > 0) abs(itemDurSec - cand.durationSec) else 10
-                    val filename = item.optString("filename", "").lowercase()
-                    val artistMatch = if (cand.artist.isNotBlank() && filename.contains(cand.artist.lowercase())) -15 else 0
-                    hashes.add(SongHashCandidate(hash, durMs, diff + artistMatch))
+                    val singer = item.optString("singername", "").trim()
+                    val filename = item.optString("filename", "").trim()
+                    val songName = if (filename.contains(" - ")) {
+                        filename.substringAfter(" - ").trim()
+                    } else {
+                        filename
+                    }
+                    if (strict) {
+                        if (!isConfidentMatch(track, singer, songName, itemDurSec)) continue
+                        val matchScore = computeTitleMatchScore(extractPureTitle(track, null), songName, track.title) +
+                            computeCrossFieldArtistBonus(track, singer) - diff * 20
+                        hashes.add(SongHashCandidate(hash, durMs, -matchScore))
+                    } else {
+                        val lowered = filename.lowercase()
+                        val artistMatch = if (cand.artist.isNotBlank() && lowered.contains(cand.artist.lowercase())) -15 else 0
+                        hashes.add(SongHashCandidate(hash, durMs, diff + artistMatch))
+                    }
                 }
             }
 
@@ -921,7 +1048,7 @@ object LyricsRepository {
                 }
             }
 
-            if (candidatesToTry.isEmpty()) {
+            if (candidatesToTry.isEmpty() && !strict) {
                 val fallbackKrcUrl = buildString {
                     append("https://krcs.kugou.com/search?ver=1&client=mobi")
                     append("&keyword=").append(encode(cand.combined))
@@ -950,7 +1077,9 @@ object LyricsRepository {
             }
 
             for ((id, accesskey) in candidatesToTry) {
-                downloadKuGouLyrics(id, accesskey, "KuGou")?.let { return it }
+                downloadKuGouLyrics(id, accesskey, "KuGou")
+                    ?.takeIf { !strict || passesDurationSanity(track, it) }
+                    ?.let { return it }
             }
 
             return null
@@ -1290,7 +1419,7 @@ object LyricsRepository {
 
     private fun cacheFileFor(context: Context, track: LocalTrack): File {
         val dir = File(context.filesDir, "lyrics").apply { mkdirs() }
-        val key = "${track.id}_${track.contentUri.toString().hashCode()}_v2"
+        val key = "${track.id}_${track.contentUri.toString().hashCode()}_v3"
         return File(dir, "$key.json")
     }
 

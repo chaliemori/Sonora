@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import com.example.musicplayer.audio.DsdParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,6 +57,7 @@ class LocalMusicScanner(private val context: Context) {
         minDurationMs: Long = 15_000L,
         hideDuplicates: Boolean = true,
         ignoreJunkFolders: Boolean = true,
+        importedUris: List<Uri> = emptyList(),
         onProgress: (Int, String) -> Unit
     ): ScanReport = withContext(Dispatchers.IO) {
         val collected = mutableListOf<LocalTrack>()
@@ -229,6 +231,16 @@ class LocalMusicScanner(private val context: Context) {
             }
         }
 
+        if (importedUris.isNotEmpty()) {
+            for (uri in importedUris.distinctBy { it.toString() }) {
+                checkedCount++
+                if (checkedCount % 25 == 0) {
+                    onProgress(checkedCount, "Добавление файлов: проверено $checkedCount...")
+                }
+                resolvePickedUri(uri, minDurationMs)?.let { collected.add(it) }
+            }
+        }
+
         val byUri = collected
             .filter { it.durationMs >= minDurationMs }
             .distinctBy { it.contentUri.toString() }
@@ -346,6 +358,44 @@ class LocalMusicScanner(private val context: Context) {
         }
     }
 
+    fun resolvePickedUri(uri: Uri, minDurationMs: Long = 3_000L): LocalTrack? {
+        var displayName = ""
+        var sizeBytes = 0L
+        try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx).orEmpty()
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (displayName.isBlank()) {
+            displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Аудиофайл"
+        }
+        val mimeType = try {
+            context.contentResolver.getType(uri).orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        val ext = displayName.substringAfterLast('.', "").lowercase(Locale.getDefault())
+        if (!mimeType.startsWith("audio/") && ext !in supportedExtensions) return null
+        return extractTrackFromUri(
+            uri = uri,
+            displayName = displayName,
+            mimeType = mimeType,
+            sizeBytes = sizeBytes,
+            folderName = "Добавленные файлы",
+            minDurationMs = minDurationMs
+        )
+    }
+
     private fun extractDsdTrack(
         docUri: Uri,
         displayName: String,
@@ -385,20 +435,36 @@ class LocalMusicScanner(private val context: Context) {
         mimeType: String,
         sizeBytes: Long,
         folderName: String
+    ): LocalTrack? = extractTrackFromUri(
+        uri = docUri,
+        displayName = displayName,
+        mimeType = mimeType,
+        sizeBytes = sizeBytes,
+        folderName = folderName,
+        minDurationMs = 3_000L
+    )
+
+    private fun extractTrackFromUri(
+        uri: Uri,
+        displayName: String,
+        mimeType: String,
+        sizeBytes: Long,
+        folderName: String,
+        minDurationMs: Long
     ): LocalTrack? {
         if (DsdParser.isDsdFileName(displayName)) {
-            return extractDsdTrack(docUri, displayName, mimeType, sizeBytes, folderName)
+            return extractDsdTrack(uri, displayName, mimeType, sizeBytes, folderName)
         }
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(context, docUri)
+            retriever.setDataSource(context, uri)
             val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             val durationMs = durationStr?.toLongOrNull() ?: 0L
-            if (durationMs < 3_000L) return null
+            if (durationMs < minDurationMs) return null
 
             val format = resolveFormatLabel(displayName, mimeType)
             val specs = resolveAudioSpecs(
-                uri = docUri,
+                uri = uri,
                 knownSizeBytes = sizeBytes,
                 durationMs = durationMs,
                 formatLabel = format
@@ -416,7 +482,7 @@ class LocalMusicScanner(private val context: Context) {
             val artist = if (!metaArtist.isNullOrBlank()) metaArtist else "Неизвестный исполнитель"
             val album = metaAlbum.orEmpty()
 
-            val stableId = docUri.toString().hashCode().toLong() and 0x7FFFFFFFL
+            val stableId = uri.toString().hashCode().toLong() and 0x7FFFFFFFL
 
             LocalTrack(
                 id = stableId,
@@ -424,8 +490,8 @@ class LocalMusicScanner(private val context: Context) {
                 artist = artist,
                 album = album,
                 durationMs = durationMs,
-                contentUri = docUri,
-                artworkUri = docUri,
+                contentUri = uri,
+                artworkUri = uri,
                 folderName = folderName,
                 formatLabel = format,
                 bitrateKbps = specs.bitrateKbps,

@@ -69,6 +69,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -214,6 +215,9 @@ fun LibraryScreen(
     onClearCoverCache: () -> Unit,
     onAddFolderClick: () -> Unit,
     onRemoveFolderClick: (Uri) -> Unit,
+    importedUris: List<Uri> = emptyList(),
+    onImportFilesClick: () -> Unit = {},
+    onRemoveImportedUri: (Uri) -> Unit = {},
     onSelectTrack: (Int, List<LocalTrack>) -> Unit,
     onShuffleAll: (List<LocalTrack>) -> Unit,
     onCreatePlaylistClick: () -> Unit,
@@ -231,6 +235,10 @@ fun LibraryScreen(
     externalNavTarget: Pair<String, String>? = null,
     onConsumeExternalNav: () -> Unit = {},
     miniPlayerAlphaProvider: () -> Float = { 1f },
+    // Прогресс открытия плеера и его направление — для премиальной анимации
+    // нижнего блока (мини-плеер + бар): уезд вниз при открытии, подъём при закрытии.
+    playerOpenProgressProvider: () -> Float = { 0f },
+    playerOpenTargetProvider: () -> Boolean = { false },
     isMiniPlayerInteractive: Boolean = true,
     onMiniPlayerBounds: (Rect, Rect) -> Unit = { _, _ -> },
     onTrackTapOrigin: (Rect?, Rect?) -> Unit = { _, _ -> },
@@ -510,7 +518,7 @@ fun LibraryScreen(
                             transitionSpec = {
                                 (fadeIn(SonoraMotion.emphasizedTween(200)) +
                                     slideInVertically(SonoraMotion.emphasizedTween(200)) { it / 2 })
-                                    .togetherWith(fadeOut(tween(130)))
+                                    .togetherWith(fadeOut(SonoraMotion.emphasizedTween(110)))
                             },
                             label = "sortModeChipText"
                         ) { shortLbl ->
@@ -794,6 +802,17 @@ fun LibraryScreen(
                         }
 
                         FilledTonalIconButton(
+                            onClick = onImportFilesClick,
+                            modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp),
+                            shape = CircleShape
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AudioFile,
+                                contentDescription = "Добавить аудиофайлы с устройства"
+                            )
+                        }
+
+                        FilledTonalIconButton(
                             onClick = onRefreshLibrary,
                             modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp),
                             shape = CircleShape
@@ -846,8 +865,8 @@ fun LibraryScreen(
                             AnimatedContent(
                                 targetState = darkTheme,
                                 transitionSpec = {
-                                    (scaleIn(initialScale = 0.65f, animationSpec = SonoraMotion.emphasizedTween(240)) + fadeIn(tween(180)))
-                                        .togetherWith(scaleOut(targetScale = 0.65f, animationSpec = tween(140)) + fadeOut(tween(140)))
+                                    (scaleIn(initialScale = 0.72f, animationSpec = SonoraMotion.emphasizedTween(220)) + fadeIn(SonoraMotion.emphasizedTween(180)))
+                                        .togetherWith(scaleOut(targetScale = 0.72f, animationSpec = SonoraMotion.emphasizedTween(130)) + fadeOut(SonoraMotion.emphasizedTween(110)))
                                 },
                                 label = "libThemeIcon"
                             ) { isDark ->
@@ -862,8 +881,8 @@ fun LibraryScreen(
 
                 AnimatedVisibility(
                     visible = isLandscape && showSearchRow && LibraryFilterPrefs.showFilterBar,
-                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                    exit = fadeOut(tween(140)) + shrinkVertically(tween(170))
+                    enter = fadeIn(SonoraMotion.emphasizedTween(180)) + expandVertically(SonoraMotion.emphasizedTween(220)),
+                    exit = fadeOut(SonoraMotion.emphasizedTween(120)) + shrinkVertically(SonoraMotion.emphasizedTween(180))
                 ) {
                     filterChipsRow(
                         Modifier
@@ -879,11 +898,11 @@ fun LibraryScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 transitionSpec = {
-                    (fadeIn(SonoraMotion.emphasizedTween(220)) +
-                        slideInVertically(SonoraMotion.emphasizedTween(240)) { it / 32 })
-                        .togetherWith(
-                            fadeOut(tween(100))
-                        )
+                    val tabOrder = mapOf(3 to 0, 0 to 1, 1 to 2, 2 to 3)
+                    val fromPos = tabOrder[initialState] ?: 0
+                    val toPos = tabOrder[targetState] ?: 0
+                    val dir = if (toPos >= fromPos) 1 else -1
+                    SonoraMotion.spatialSlideFade(dir)
                 },
                 label = "libraryTabContent"
             ) { tabIndex ->
@@ -1157,9 +1176,9 @@ fun LibraryScreen(
                                 }
                                 Box(
                                     modifier = Modifier.animateItem(
-                                        fadeInSpec = SonoraMotion.emphasizedTween(240),
+                                        fadeInSpec = SonoraMotion.emphasizedTween(220),
                                         placementSpec = SonoraMotion.softSpring(),
-                                        fadeOutSpec = tween(160)
+                                        fadeOutSpec = SonoraMotion.emphasizedTween(140)
                                     )
                                 ) {
                                     val plCovers = remember(pTracks) {
@@ -1222,6 +1241,9 @@ fun LibraryScreen(
                             onSelectCustomColor = onSelectCustomColor,
                             onAddFolderClick = onAddFolderClick,
                             onRemoveFolderClick = onRemoveFolderClick,
+                            importedUris = importedUris,
+                            onImportFilesClick = onImportFilesClick,
+                            onRemoveImportedUri = onRemoveImportedUri,
                             onOpenFolderTracks = { folderName, _ ->
                                 activePlaylistId = "__FOLDER__:$folderName"
                                 activePlaylistFilterTitle = folderName
@@ -1245,8 +1267,8 @@ fun LibraryScreen(
                                     )
                                     AnimatedVisibility(
                                         visible = LibraryFilterPrefs.showFilterBar,
-                                        enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                                        exit = fadeOut(tween(140)) + shrinkVertically(tween(170))
+                                        enter = fadeIn(SonoraMotion.emphasizedTween(180)) + expandVertically(SonoraMotion.emphasizedTween(220)),
+                                        exit = fadeOut(SonoraMotion.emphasizedTween(120)) + shrinkVertically(SonoraMotion.emphasizedTween(180))
                                     ) {
                                         filterChipsRow(
                                             Modifier
@@ -1740,7 +1762,7 @@ fun LibraryScreen(
                                         val isTrackPressed by trackInteractionSource.collectIsPressedAsState()
                                         val trackPressScale by animateFloatAsState(
                                             targetValue = if (isTrackPressed) 0.978f else 1f,
-                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+                                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 378f),
                                             label = "trackRowPressScale"
                                         )
                                         val trackContainerColor by animateColorAsState(
@@ -1749,7 +1771,7 @@ fun LibraryScreen(
                                             } else {
                                                 MaterialTheme.colorScheme.surfaceContainerLow
                                             },
-                                            animationSpec = tween(220),
+                                            animationSpec = SonoraMotion.emphasizedTween(220 + 100),
                                             label = "trackRowBgColor"
                                         )
                                         val trackTitleColor by animateColorAsState(
@@ -1758,7 +1780,7 @@ fun LibraryScreen(
                                             } else {
                                                 MaterialTheme.colorScheme.onSurface
                                             },
-                                            animationSpec = tween(200),
+                                            animationSpec = SonoraMotion.emphasizedTween(200 + 100),
                                             label = "trackRowTitleColor"
                                         )
 
@@ -1857,11 +1879,11 @@ fun LibraryScreen(
 
                                                 AnimatedVisibility(
                                                     visible = isSelected,
-                                                    enter = fadeIn(tween(180)) + scaleIn(
+                                                    enter = fadeIn(SonoraMotion.emphasizedTween(180)) + scaleIn(
                                                         initialScale = 0.72f,
-                                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f)
+                                                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
                                                     ),
-                                                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.72f)
+                                                    exit = fadeOut(SonoraMotion.emphasizedTween(120)) + scaleOut(targetScale = 0.72f)
                                                 ) {
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                                         MiniEqualizerBars(
@@ -1958,11 +1980,14 @@ fun LibraryScreen(
                     val miniCardInt = remember { MutableInteractionSource() }
                     val miniContainerCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
                     val miniCoverCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                    var hasReportedMiniBounds by remember { mutableStateOf(false) }
 
-                    fun reportMiniBounds() {
+                    fun reportMiniBounds(force: Boolean = false) {
+                        if (!force && hasReportedMiniBounds && playerOpenProgressProvider() >= 0.02f) return
                         val cRect = miniContainerCoordsRef[0]?.takeIf { it.isAttached }?.boundsInRoot()
                         val kRect = miniCoverCoordsRef[0]?.takeIf { it.isAttached }?.boundsInRoot()
                         if (cRect != null && kRect != null) {
+                            hasReportedMiniBounds = true
                             onMiniPlayerBounds(cRect, kRect)
                         }
                     }
@@ -1970,7 +1995,14 @@ fun LibraryScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { alpha = miniPlayerAlphaProvider() }
+                            .graphicsLayer {
+                                // Лист прибит к нижнему краю и накрывает мини-плеер целиком
+                                // с первого кадра (как в эталонном видео) — своей анимации
+                                // мини-плееру не нужно, он просто под листом.
+                                // Мини-плеер под листом закрыт на время анимации — т.к. лист
+                                // его целиком покрывает, он остаётся видимым без фейда.
+                                alpha = 1f
+                            }
                             .pointerInput(isMiniPlayerInteractive) {
                                 if (!isMiniPlayerInteractive) return@pointerInput
                                 detectHorizontalDragGestures(
@@ -2018,14 +2050,22 @@ fun LibraryScreen(
                                     reportMiniBounds()
                                 }
                                 .sonoraPressScale(miniCardInt, 0.975f)
-                                .graphicsLayer { translationX = miniDragX.value }
+                                .graphicsLayer {
+                                    val drag = miniDragX.value
+                                    val dragFrac = (kotlin.math.abs(drag) / miniMaxDragPx).coerceIn(0f, 1f)
+                                    val dragScale = 1f - dragFrac * 0.025f
+                                    translationX = drag
+                                    scaleX = dragScale
+                                    scaleY = dragScale
+                                    alpha = 1f - dragFrac * 0.14f
+                                }
                                 .clip(CircleShape)
                                 .clickable(
                                     enabled = isMiniPlayerInteractive,
                                     interactionSource = miniCardInt,
                                     indication = LocalIndication.current,
                                     onClick = {
-                                        reportMiniBounds()
+                                        reportMiniBounds(force = true)
                                         onOpenNowPlaying()
                                     }
                                 ),
@@ -2042,7 +2082,14 @@ fun LibraryScreen(
                             ) {
                                 AnimatedContent(
                                     targetState = miniCoverRequest to activeMiniTrack.id,
-                                    transitionSpec = { fadeIn(tween(240)).togetherWith(fadeOut(tween(160))) },
+                                    transitionSpec = {
+                                        (scaleIn(initialScale = 0.86f, animationSpec = SonoraMotion.expressiveSpring()) +
+                                            fadeIn(SonoraMotion.emphasizedTween(200)))
+                                            .togetherWith(
+                                                scaleOut(targetScale = 0.92f, animationSpec = SonoraMotion.emphasizedTween(120)) +
+                                                    fadeOut(SonoraMotion.emphasizedTween(110))
+                                            )
+                                    },
                                     label = "miniCoverFade"
                                 ) { (req, _) ->
                                     Box(
@@ -2078,9 +2125,9 @@ fun LibraryScreen(
                                     modifier = Modifier.weight(1f),
                                     transitionSpec = {
                                         val dir = miniTransitionDir
-                                        (slideInHorizontally(SonoraMotion.emphasizedTween(260)) { (it * 0.25f * dir).toInt() } + fadeIn(tween(200)))
+                                        (slideInHorizontally(SonoraMotion.emphasizedTween(200)) { (it * 0.22f * dir).toInt() } + fadeIn(SonoraMotion.emphasizedTween(170)))
                                             .togetherWith(
-                                                slideOutHorizontally(tween(180)) { (-it * 0.25f * dir).toInt() } + fadeOut(tween(140))
+                                                slideOutHorizontally(SonoraMotion.emphasizedTween(130)) { (-it * 0.22f * dir).toInt() } + fadeOut(SonoraMotion.emphasizedTween(90))
                                             )
                                     },
                                     label = "miniTrackSlide"
@@ -2124,10 +2171,7 @@ fun LibraryScreen(
                                 ) {
                                     AnimatedContent(
                                         targetState = isPlaying,
-                                        transitionSpec = {
-                                            (scaleIn(initialScale = 0.72f, animationSpec = SonoraMotion.emphasizedTween(180)) + fadeIn(tween(150)))
-                                                .togetherWith(scaleOut(targetScale = 0.72f, animationSpec = tween(120)) + fadeOut(tween(120)))
-                                        },
+                                        transitionSpec = { SonoraMotion.iconMorphTransform() },
                                         label = "miniPlayIconMorph"
                                     ) { playing ->
                                         Icon(
@@ -2924,6 +2968,7 @@ private fun ArtistAlbumsTreeCard(
             }
         }
     }
+
 }
 
 @Composable
@@ -3112,9 +3157,19 @@ private fun NavBarItem(
 ) {
     val navInt = remember { MutableInteractionSource() }
     val pillScale by animateFloatAsState(
-        targetValue = if (selected) 1.05f else 1f,
-        animationSpec = SonoraMotion.tactileSpring(0.62f, 420f),
+        targetValue = if (selected) 1.04f else 1f,
+        animationSpec = SonoraMotion.expressiveSpring(0.72f, 380f),
         label = "navPillSpring"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 1f,
+        animationSpec = SonoraMotion.expressiveSpring(0.65f, 360f),
+        label = "navIconScale"
+    )
+    val iconLiftDp by animateFloatAsState(
+        targetValue = if (selected) -1.2f else 0f,
+        animationSpec = SonoraMotion.expressiveSpring(0.74f, 360f),
+        label = "navIconLift"
     )
     val pillBgColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
@@ -3152,7 +3207,13 @@ private fun NavBarItem(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                    translationY = iconLiftDp
+                },
             tint = contentTint
         )
         Spacer(modifier = Modifier.height(2.dp))
@@ -3176,7 +3237,7 @@ private fun MiniEqualizerBars(
         transition.animateFloat(
             initialValue = 0.25f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+            animationSpec = infiniteRepeatable(SonoraMotion.emphasizedTween(420), RepeatMode.Reverse),
             label = "b1"
         )
     } else {
@@ -3186,7 +3247,7 @@ private fun MiniEqualizerBars(
         transition.animateFloat(
             initialValue = 0.9f,
             targetValue = 0.3f,
-            animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
+            animationSpec = infiniteRepeatable(SonoraMotion.emphasizedTween(520), RepeatMode.Reverse),
             label = "b2"
         )
     } else {
@@ -3196,7 +3257,7 @@ private fun MiniEqualizerBars(
         transition.animateFloat(
             initialValue = 0.35f,
             targetValue = 0.85f,
-            animationSpec = infiniteRepeatable(tween(360), RepeatMode.Reverse),
+            animationSpec = infiniteRepeatable(SonoraMotion.emphasizedTween(360), RepeatMode.Reverse),
             label = "b3"
         )
     } else {

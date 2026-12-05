@@ -183,6 +183,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -197,11 +198,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as dpLerp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.musicplayer.ui.components.SonoraMotion
 import com.example.musicplayer.ui.components.sonoraPressScale
 import kotlinx.coroutines.Dispatchers
@@ -254,6 +257,10 @@ fun NowPlayingScreen(
     originCoverRect: Rect? = null,
     originCoverCornerDp: Float = 22f,
     isOpenTarget: Boolean = true,
+    isSwipeActiveProvider: () -> Boolean = { false },
+    isMorphAnimating: Boolean = false,
+    dismissStartScale: Float = 1f,
+    dismissStartOffsetYPx: Float = 0f,
     onClose: () -> Unit,
     onSwipeDragDelta: (Float) -> Unit = {},
     onSwipeDragCancel: () -> Unit = {},
@@ -340,6 +347,9 @@ fun NowPlayingScreen(
     }
 
     LaunchedEffect(track.id) {
+        while (isMorphAnimating) {
+            kotlinx.coroutines.delay(16L)
+        }
         loadLyrics(forceRefresh = false)
     }
 
@@ -367,20 +377,28 @@ fun NowPlayingScreen(
     }
 
     val coverScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0.965f,
-        animationSpec = SonoraMotion.emphasizedTween(280),
+        targetValue = if (isPlaying) 1f else 0.955f,
+        animationSpec = SonoraMotion.expressiveSpring(dampingRatio = 0.65f, stiffness = 290f),
         label = "coverScale"
     )
+
+    var seekBurstDir by remember { mutableIntStateOf(0) }
+    var seekBurstTick by remember { mutableIntStateOf(0) }
+    val seekBurstAnim = remember { Animatable(0f) }
+    LaunchedEffect(seekBurstTick) {
+        if (seekBurstTick == 0 || seekBurstDir == 0) return@LaunchedEffect
+        seekBurstAnim.snapTo(0f)
+        seekBurstAnim.animateTo(1f, SonoraMotion.expressiveSpring(dampingRatio = 0.62f, stiffness = 420f))
+        kotlinx.coroutines.delay(260L)
+        seekBurstAnim.animateTo(0f, SonoraMotion.emphasizedTween(200))
+        seekBurstDir = 0
+    }
 
     val lyricsExpandProgress by animateFloatAsState(
         targetValue = if (showLyrics) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (showLyrics) 440 else 380,
-            easing = if (showLyrics) {
-                CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
-            } else {
-                CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
-            }
+            durationMillis = if (showLyrics) 320 else 260,
+            easing = CubicBezierEasing(0.20f, 0.92f, 0.28f, 1.0f)
         ),
         label = "lyricsExpandMorph"
     )
@@ -388,19 +406,19 @@ fun NowPlayingScreen(
     val lyricsRevealAlpha by animateFloatAsState(
         targetValue = if (showLyrics) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (showLyrics) 320 else 160,
-            delayMillis = if (showLyrics) 150 else 0,
+            durationMillis = if (showLyrics) 220 else 110,
+            delayMillis = if (showLyrics) 90 else 0,
             easing = FastOutSlowInEasing
         ),
         label = "lyricsRevealAlpha"
     )
 
     val lyricsRevealShiftDp by animateFloatAsState(
-        targetValue = if (showLyrics) 0f else 18f,
+        targetValue = if (showLyrics) 0f else 14f,
         animationSpec = tween(
-            durationMillis = if (showLyrics) 340 else 170,
-            delayMillis = if (showLyrics) 140 else 0,
-            easing = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
+            durationMillis = if (showLyrics) 240 else 120,
+            delayMillis = if (showLyrics) 80 else 0,
+            easing = CubicBezierEasing(0.18f, 0.94f, 0.28f, 1.0f)
         ),
         label = "lyricsRevealShift"
     )
@@ -441,6 +459,8 @@ fun NowPlayingScreen(
         ImageRequest.Builder(context)
             .data(track.artworkUri ?: track.contentUri)
             .size(720)
+            // Плавная смена обложки при переключении трека вместо жёсткой замены.
+            .crossfade(true)
             .build()
     }
 
@@ -495,7 +515,7 @@ fun NowPlayingScreen(
                 }
                 pagerState.animateScrollToPage(
                     page = currentQueueIdx,
-                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 240, easing = CubicBezierEasing(0.20f, 0.92f, 0.28f, 1.0f))
                 )
             } finally {
                 isProgrammaticScroll = false
@@ -516,9 +536,11 @@ fun NowPlayingScreen(
     }
 
     // Внешний неподвижный Box принимает жесты, чтобы смещение карты не сбивало координаты
+    val rootSizeRef = remember { arrayOfNulls<IntSize>(1) }
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { rootSizeRef[0] = it }
             .pointerInput(Unit) {
                 val velocityTracker = VelocityTracker()
                 var totalDragY = 0f
@@ -548,13 +570,13 @@ fun NowPlayingScreen(
             }
     ) {
         val glowColor by animateColorAsState(
-            targetValue = MaterialTheme.colorScheme.primary.copy(alpha = if (isPlaying) 0.18f else 0.07f),
-            animationSpec = tween(durationMillis = 480),
+            targetValue = MaterialTheme.colorScheme.primary.copy(alpha = if (isPlaying) 0.22f else 0.08f),
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
             label = "ambientGlow"
         )
         val secondaryGlowColor by animateColorAsState(
-            targetValue = MaterialTheme.colorScheme.tertiary.copy(alpha = if (isPlaying) 0.11f else 0.04f),
-            animationSpec = tween(durationMillis = 480),
+            targetValue = MaterialTheme.colorScheme.tertiary.copy(alpha = if (isPlaying) 0.14f else 0.045f),
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
             label = "secondaryAmbientGlow"
         )
         val ambientPulseState = rememberInfiniteTransition(label = "ambientBreath").animateFloat(
@@ -593,10 +615,12 @@ fun NowPlayingScreen(
                         .fillMaxSize()
                         .graphicsLayer {
                             val t = ambientPulseState.value
-                            val s = 1.24f + t * 0.14f
+                            val s = 1.24f + t * 0.15f
                             scaleX = s
                             scaleY = s
-                            translationX = (t - 0.5f) * 24f
+                            translationX = (t - 0.5f) * 30f
+                            translationY = kotlin.math.sin(t * kotlin.math.PI.toFloat()) * 16f
+                            alpha = openProgressProvider().coerceIn(0f, 1f)
                         }
                         .drawWithCache {
                             val brush1 = Brush.radialGradient(
@@ -618,7 +642,7 @@ fun NowPlayingScreen(
                 if (isFullBleed) {
                     AnimatedContent(
                         targetState = coverRequest,
-                        transitionSpec = { fadeIn(tween(520)).togetherWith(fadeOut(tween(420))) },
+                        transitionSpec = { fadeIn(SonoraMotion.emphasizedTween(420)).togetherWith(fadeOut(SonoraMotion.emphasizedTween(280))) },
                         label = "fullBleedBgCrossfade"
                     ) { bgReq ->
                         AsyncImage(
@@ -822,7 +846,7 @@ fun NowPlayingScreen(
                     AnimatedContent(
                         targetState = "${track.formatLabel} • ${track.bitrateKbps} kbps • $sampleRateKhz",
                         transitionSpec = {
-                            fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
+                            fadeIn(SonoraMotion.emphasizedTween(180)).togetherWith(fadeOut(SonoraMotion.emphasizedTween(110)))
                         },
                         label = "formatBadgeText"
                     ) { badgeLabel ->
@@ -859,14 +883,15 @@ fun NowPlayingScreen(
                 bottomStart = bottomCorner,
                 bottomEnd = bottomCorner
             )
+            val isSwipeDismiss = dismissStartOffsetYPx > 0.5f || dismissStartScale < 0.999f
             val restingCoverRectRef = remember { arrayOfNulls<Rect>(1) }
-            val coverMorphShape = remember(topCorner, bottomCorner, originCoverCornerDp) {
+            val coverMorphShape = remember(topCorner, bottomCorner, originCoverCornerDp, dismissStartScale, isSwipeDismiss) {
                 object : Shape {
                     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
                         val p = openProgressProvider()
                         val src = originCoverRect
                         val dst = restingCoverRectRef[0]
-                        if (p >= 0.999f || src == null || dst == null || dst.width <= 1f || showLyrics || isFullBleed) {
+                        if ((!isSwipeDismiss && p >= 0.999f) || src == null || dst == null || dst.width <= 1f || showLyrics || isFullBleed) {
                             val topPx = with(density) { topCorner.toPx() }
                             val botPx = with(density) { bottomCorner.toPx() }
                             return Outline.Rounded(
@@ -880,9 +905,14 @@ fun NowPlayingScreen(
                             )
                         }
                         val sx = (src.width / dst.width).coerceAtLeast(0.05f)
-                        val startPreCornerDp = (originCoverCornerDp / sx).coerceIn(topCorner.value, 220f)
-                        val curTopPx = with(density) { (startPreCornerDp + (topCorner.value - startPreCornerDp) * p).dp.toPx() }
-                        val curBotPx = with(density) { (startPreCornerDp + (bottomCorner.value - startPreCornerDp) * p).dp.toPx() }
+                        val sy = (src.height / dst.height).coerceAtLeast(0.05f)
+                        val curScaleX = sx + (dismissStartScale - sx) * p
+                        val curScaleY = sy + (dismissStartScale - sy) * p
+                        val curScale = ((curScaleX + curScaleY) * 0.5f).coerceAtLeast(0.05f)
+                        val visualTopDp = originCoverCornerDp + (topCorner.value - originCoverCornerDp) * p
+                        val visualBotDp = originCoverCornerDp + (bottomCorner.value - originCoverCornerDp) * p
+                        val curTopPx = with(density) { (visualTopDp / curScale).coerceAtLeast(0f).dp.toPx() }
+                        val curBotPx = with(density) { (visualBotDp / curScale).coerceAtLeast(0f).dp.toPx() }
                         return Outline.Rounded(
                             RoundRect(
                                 0f, 0f, size.width, size.height,
@@ -898,7 +928,9 @@ fun NowPlayingScreen(
             Box(
                 modifier = boxModifier.onGloballyPositioned { coords ->
                     if (coords.isAttached) {
-                        restingCoverRectRef[0] = coords.boundsInRoot()
+                        if (restingCoverRectRef[0] == null || (openProgressProvider() >= 0.995f && !isSwipeActiveProvider())) {
+                            restingCoverRectRef[0] = coords.boundsInRoot()
+                        }
                     }
                 }
             ) {
@@ -909,7 +941,7 @@ fun NowPlayingScreen(
                             val p = openProgressProvider()
                             val src = originCoverRect
                             val dst = restingCoverRectRef[0]
-                            if (p < 0.999f && src != null && !showLyrics && !isFullBleed) {
+                            if ((p < 0.999f || isSwipeDismiss) && src != null && !showLyrics && !isFullBleed) {
                                 if (dst == null || dst.width <= 1f || dst.height <= 1f) {
                                     alpha = if (p < 0.12f) 0f else 1f
                                 } else {
@@ -917,22 +949,39 @@ fun NowPlayingScreen(
                                     shape = coverMorphShape
                                     val sx = src.width / dst.width
                                     val sy = src.height / dst.height
-                                    scaleX = sx + (1f - sx) * p
-                                    scaleY = sy + (1f - sy) * p
                                     val srcCx = (src.left + src.right) * 0.5f
                                     val srcCy = (src.top + src.bottom) * 0.5f
                                     val dstCx = (dst.left + dst.right) * 0.5f
                                     val dstCy = (dst.top + dst.bottom) * 0.5f
-                                    translationX = (srcCx - dstCx) * (1f - p)
-                                    translationY = (srcCy - dstCy) * (1f - p)
+                                    val endScale: Float
+                                    val endCx: Float
+                                    val endCy: Float
+                                    if (dismissStartScale < 0.999f || dismissStartOffsetYPx > 0.5f) {
+                                        val rootW = rootSizeRef[0]?.width?.toFloat() ?: dst.width
+                                        val rootH = rootSizeRef[0]?.height?.toFloat() ?: dst.height
+                                        val rCx = rootW * 0.5f
+                                        val rCy = rootH * 0.5f
+                                        endScale = dismissStartScale
+                                        endCx = rCx + (dstCx - rCx) * dismissStartScale
+                                        endCy = rCy + (dstCy - rCy) * dismissStartScale + dismissStartOffsetYPx
+                                    } else {
+                                        endScale = 1f
+                                        endCx = dstCx
+                                        endCy = dstCy
+                                    }
+                                    scaleX = sx + (endScale - sx) * p
+                                    scaleY = sy + (endScale - sy) * p
+                                    val curCx = srcCx + (endCx - srcCx) * p
+                                    val curCy = srcCy + (endCy - srcCy) * p
+                                    translationX = curCx - dstCx
+                                    translationY = curCy - dstCy
                                 }
                             }
                         }
                 ) {
                 if (!isFullBleed && lyricsExpandProgress < 0.99f) {
-                    val coverAlpha = (1f - lyricsExpandProgress * 1.25f).coerceIn(0f, 1f)
-                    val coverZoom = 1f + lyricsExpandProgress * 0.065f
-                    val coverBlurDp = lyricsExpandProgress * 18f
+                    val coverAlpha = (1f - lyricsExpandProgress * 1.18f).coerceIn(0f, 1f)
+                    val coverZoom = 1f - lyricsExpandProgress * 0.055f
                     HorizontalPager(
                         state = pagerState,
                         userScrollEnabled = !showLyrics,
@@ -943,19 +992,6 @@ fun NowPlayingScreen(
                                 alpha = coverAlpha
                                 scaleX = coverZoom
                                 scaleY = coverZoom
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    val blurPx = with(density) { coverBlurDp.dp.toPx() }
-                                    val qBlur = (kotlin.math.round(blurPx * 2f) / 2f)
-                                    renderEffect = if (qBlur >= 0.8f) {
-                                        android.graphics.RenderEffect.createBlurEffect(
-                                            qBlur,
-                                            qBlur,
-                                            android.graphics.Shader.TileMode.DECAL
-                                        ).asComposeRenderEffect()
-                                    } else {
-                                        null
-                                    }
-                                }
                             },
                         pageSpacing = 16.dp,
                         beyondViewportPageCount = 1
@@ -967,19 +1003,23 @@ fun NowPlayingScreen(
                                 .size(720)
                                 .build()
                         }
-                        val pageOffset = kotlin.math.abs(
-                            (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                        ).coerceIn(0f, 1f)
-                        val pageScale = 1f - pageOffset * 0.08f
+                        val signedOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                            .coerceIn(-1f, 1f)
+                        val pageOffset = kotlin.math.abs(signedOffset)
+                        val pageScale = 1f - pageOffset * 0.085f
                         val activeScale = if (page == currentQueueIdx) coverScale else 1f
+                        val pMorph = openProgressProvider().coerceIn(0f, 1f)
+                        val effectiveActiveScale = 1f + (activeScale - 1f) * pMorph
 
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    scaleX = activeScale * pageScale
-                                    scaleY = activeScale * pageScale
-                                    alpha = 1f - pageOffset * 0.25f
+                                    scaleX = effectiveActiveScale * pageScale
+                                    scaleY = effectiveActiveScale * pageScale
+                                    rotationY = -signedOffset * 6.5f * pMorph
+                                    cameraDistance = 18f * density.density
+                                    alpha = 1f - pageOffset * 0.28f
                                 }
                                 .clip(cardShape)
                                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
@@ -988,8 +1028,12 @@ fun NowPlayingScreen(
                                         onDoubleTap = { offset ->
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             if (offset.x < size.width / 2f) {
+                                                seekBurstDir = -1
+                                                seekBurstTick++
                                                 onSeekBy(-10_000L)
                                             } else {
+                                                seekBurstDir = 1
+                                                seekBurstTick++
                                                 onSeekBy(10_000L)
                                             }
                                         }
@@ -1009,6 +1053,42 @@ fun NowPlayingScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
+                            if (page == currentQueueIdx && seekBurstDir != 0 && seekBurstAnim.value > 0.01f) {
+                                val bProg = seekBurstAnim.value
+                                val alignEnd = seekBurstDir > 0
+                                Box(
+                                    modifier = Modifier
+                                        .align(if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart)
+                                        .padding(horizontal = 24.dp)
+                                        .graphicsLayer {
+                                            val sc = 0.72f + 0.28f * bProg
+                                            scaleX = sc
+                                            scaleY = sc
+                                            alpha = bProg.coerceIn(0f, 1f)
+                                        }
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.52f))
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (alignEnd) Icons.Rounded.Forward10 else Icons.Rounded.Replay10,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Text(
+                                            text = if (alignEnd) "+10с" else "-10с",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1766,14 +1846,14 @@ fun NowPlayingScreen(
                         val dir = transitionDir
                         val ease = CubicBezierEasing(0.20f, 0.90f, 0.30f, 1.0f)
                         (slideInHorizontally(
-                            animationSpec = tween(durationMillis = 300, easing = ease),
-                            initialOffsetX = { (it * 0.28f * dir).toInt() }
-                        ) + fadeIn(tween(240)) + scaleIn(initialScale = 0.97f, animationSpec = tween(260)))
+                            animationSpec = tween(durationMillis = 220, easing = ease),
+                            initialOffsetX = { (it * 0.24f * dir).toInt() }
+                        ) + fadeIn(SonoraMotion.emphasizedTween(180)) + scaleIn(initialScale = 0.97f, animationSpec = SonoraMotion.emphasizedTween(200)))
                             .togetherWith(
                                 slideOutHorizontally(
-                                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                    targetOffsetX = { (-it * 0.25f * dir).toInt() }
-                                ) + fadeOut(tween(160)) + scaleOut(targetScale = 0.97f, animationSpec = tween(180))
+                                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { (-it * 0.22f * dir).toInt() }
+                                ) + fadeOut(SonoraMotion.emphasizedTween(100)) + scaleOut(targetScale = 0.97f, animationSpec = SonoraMotion.emphasizedTween(120))
                             )
                     },
                     label = "trackTextSlide"
@@ -1816,12 +1896,12 @@ fun NowPlayingScreen(
                     )
                     val lyricsContainerColor by animateColorAsState(
                         targetValue = if (showLyrics) MaterialTheme.colorScheme.primaryContainer else smallInactiveFill,
-                        animationSpec = tween(260),
+                        animationSpec = SonoraMotion.emphasizedTween(240),
                         label = "lyricsBtnContainer"
                     )
                     val lyricsContentColor by animateColorAsState(
                         targetValue = if (showLyrics) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                        animationSpec = tween(260),
+                        animationSpec = SonoraMotion.emphasizedTween(240),
                         label = "lyricsBtnContent"
                     )
                     FilledTonalIconButton(
@@ -1855,12 +1935,12 @@ fun NowPlayingScreen(
                     )
                     val eqContainerColor by animateColorAsState(
                         targetValue = if (eqActive) MaterialTheme.colorScheme.primaryContainer else smallInactiveFill,
-                        animationSpec = tween(260),
+                        animationSpec = SonoraMotion.emphasizedTween(240),
                         label = "eqBtnContainer"
                     )
                     val eqContentColor by animateColorAsState(
                         targetValue = if (eqActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                        animationSpec = tween(260),
+                        animationSpec = SonoraMotion.emphasizedTween(240),
                         label = "eqBtnContent"
                     )
                     FilledTonalIconButton(
@@ -1897,7 +1977,7 @@ fun NowPlayingScreen(
                     )
                     val heartContentColor by animateColorAsState(
                         targetValue = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        animationSpec = tween(240),
+                        animationSpec = SonoraMotion.emphasizedTween(220),
                         label = "heartColor"
                     )
                     FilledTonalIconButton(
@@ -2170,8 +2250,8 @@ fun NowPlayingScreen(
                         AnimatedContent(
                             targetState = isPlaying,
                             transitionSpec = {
-                                (scaleIn(initialScale = 0.78f, animationSpec = SonoraMotion.tactileSpring()) + fadeIn(tween(150)))
-                                    .togetherWith(scaleOut(targetScale = 0.78f, animationSpec = tween(120)) + fadeOut(tween(120)))
+                                (scaleIn(initialScale = 0.78f, animationSpec = SonoraMotion.tactileSpring()) + fadeIn(SonoraMotion.emphasizedTween(140)))
+                                    .togetherWith(scaleOut(targetScale = 0.78f, animationSpec = SonoraMotion.emphasizedTween(90)) + fadeOut(SonoraMotion.emphasizedTween(80)))
                             },
                             label = "playPauseIconMorph"
                         ) { playing ->
@@ -2243,8 +2323,8 @@ fun NowPlayingScreen(
                     AnimatedContent(
                         targetState = repeatMode == Player.REPEAT_MODE_ONE,
                         transitionSpec = {
-                            (scaleIn(initialScale = 0.72f, animationSpec = tween(180)) + fadeIn(tween(160)))
-                                .togetherWith(scaleOut(targetScale = 0.72f, animationSpec = tween(120)) + fadeOut(tween(120)))
+                            (scaleIn(initialScale = 0.72f, animationSpec = SonoraMotion.emphasizedTween(150)) + fadeIn(SonoraMotion.emphasizedTween(140)))
+                                .togetherWith(scaleOut(targetScale = 0.72f, animationSpec = SonoraMotion.emphasizedTween(90)) + fadeOut(SonoraMotion.emphasizedTween(80)))
                         },
                         label = "repeatIconMorph"
                     ) { repeatOne ->
@@ -2309,12 +2389,12 @@ fun NowPlayingScreen(
                 )
                 val timerContainer by animateColorAsState(
                     targetValue = if (timerActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                    animationSpec = tween(260),
+                    animationSpec = SonoraMotion.emphasizedTween(240),
                     label = "timerContainer"
                 )
                 val timerContent by animateColorAsState(
                     targetValue = if (timerActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                    animationSpec = tween(260),
+                    animationSpec = SonoraMotion.emphasizedTween(240),
                     label = "timerContent"
                 )
                 Surface(
@@ -2355,8 +2435,8 @@ fun NowPlayingScreen(
                         AnimatedContent(
                             targetState = sleepShortLabel,
                             transitionSpec = {
-                                (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 })
-                                    .togetherWith(fadeOut(tween(130)) + slideOutVertically(tween(130)) { -it / 2 })
+                                (fadeIn(SonoraMotion.emphasizedTween(180)) + slideInVertically(SonoraMotion.emphasizedTween(180)) { it / 2 })
+                                    .togetherWith(fadeOut(SonoraMotion.emphasizedTween(110)) + slideOutVertically(SonoraMotion.emphasizedTween(110)) { -it / 2 })
                             },
                             label = "timerLabel"
                         ) { label ->
@@ -2401,12 +2481,12 @@ fun NowPlayingScreen(
                 )
                 val toolsBg by animateColorAsState(
                     targetValue = if (toolsModified) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                    animationSpec = tween(220),
+                    animationSpec = SonoraMotion.emphasizedTween(220),
                     label = "toolsPillBg"
                 )
                 val toolsFg by animateColorAsState(
                     targetValue = if (toolsModified) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                    animationSpec = tween(220),
+                    animationSpec = SonoraMotion.emphasizedTween(220),
                     label = "toolsPillFg"
                 )
                 FilledTonalIconButton(
@@ -2434,15 +2514,32 @@ fun NowPlayingScreen(
             }
         }
 
+        val isSwipeDismissGlobal = dismissStartOffsetYPx > 0.5f || dismissStartScale < 0.999f
         val panelHeaderStaggerMod = Modifier.graphicsLayer {
-            val p = ((openProgressProvider() - 0.14f) / 0.56f).coerceIn(0f, 1f)
-            alpha = p
-            translationY = (1f - p) * -10.dp.toPx()
+            val p = openProgressProvider()
+            if (isSwipeDismissGlobal) {
+                alpha = ((p - 0.76f) / 0.24f).coerceIn(0f, 1f)
+                translationY = dismissStartOffsetYPx
+                scaleX = dismissStartScale
+                scaleY = dismissStartScale
+            } else {
+                val t = if (isOpenTarget) ((p - 0.66f) / 0.32f).coerceIn(0f, 1f) else ((p - 0.74f) / 0.24f).coerceIn(0f, 1f)
+                alpha = t
+                translationY = (1f - t) * -10.dp.toPx()
+            }
         }
         val panelControlsStaggerMod = Modifier.graphicsLayer {
-            val p = ((openProgressProvider() - 0.18f) / 0.62f).coerceIn(0f, 1f)
-            alpha = p
-            translationY = (1f - p) * 16.dp.toPx()
+            val p = openProgressProvider()
+            if (isSwipeDismissGlobal) {
+                alpha = ((p - 0.76f) / 0.24f).coerceIn(0f, 1f)
+                translationY = dismissStartOffsetYPx
+                scaleX = dismissStartScale
+                scaleY = dismissStartScale
+            } else {
+                val t = if (isOpenTarget) ((p - 0.68f) / 0.30f).coerceIn(0f, 1f) else ((p - 0.74f) / 0.24f).coerceIn(0f, 1f)
+                alpha = t
+                translationY = (1f - t) * 12.dp.toPx()
+            }
         }
 
         if (isLandscape) {
@@ -2530,8 +2627,8 @@ fun NowPlayingScreen(
                         targetState = showLyrics to track.id,
                         modifier = Modifier.weight(1f),
                         transitionSpec = {
-                            (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 4 })
-                                .togetherWith(fadeOut(tween(160)))
+                            (fadeIn(SonoraMotion.emphasizedTween(220)) + slideInVertically(SonoraMotion.emphasizedTween(220)) { it / 4 })
+                                .togetherWith(fadeOut(SonoraMotion.emphasizedTween(130)))
                         },
                         label = "expressiveTopHeader"
                     ) { (lyricsOpen, _) ->
@@ -2603,14 +2700,7 @@ fun NowPlayingScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .clip(
-                            RoundedCornerShape(
-                                topStart = 28.dp,
-                                topEnd = 28.dp,
-                                bottomStart = exprBottomCorner,
-                                bottomEnd = exprBottomCorner
-                            )
-                        ),
+                        .zIndex(if (!showLyrics) 2f else 0f),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -2647,7 +2737,11 @@ fun NowPlayingScreen(
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .height(190.dp)
-                                .graphicsLayer { alpha = exprOverlayAlpha }
+                                .graphicsLayer {
+                                    val p = openProgressProvider()
+                                    val openFade = if (isOpenTarget) ((p - 0.66f) / 0.30f).coerceIn(0f, 1f) else ((p - 0.74f) / 0.24f).coerceIn(0f, 1f)
+                                    alpha = exprOverlayAlpha * openFade
+                                }
                                 .background(
                                     Brush.verticalGradient(
                                         0.0f to Color.Transparent,
@@ -2663,8 +2757,10 @@ fun NowPlayingScreen(
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .graphicsLayer {
-                                    alpha = exprOverlayAlpha
-                                    translationY = exprOverlayShiftPx
+                                    val p = openProgressProvider()
+                                    val openFade = if (isOpenTarget) ((p - 0.66f) / 0.30f).coerceIn(0f, 1f) else ((p - 0.74f) / 0.24f).coerceIn(0f, 1f)
+                                    alpha = exprOverlayAlpha * openFade
+                                    translationY = if (isSwipeDismissGlobal) dismissStartOffsetYPx else exprOverlayShiftPx
                                 }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -2675,8 +2771,8 @@ fun NowPlayingScreen(
                                 contentKey = { it.id },
                                 transitionSpec = {
                                     val dir = transitionDir
-                                    (slideInHorizontally(tween(260, easing = CubicBezierEasing(0.20f, 0.90f, 0.30f, 1.0f))) { (it * 0.25f * dir).toInt() } + fadeIn(tween(200)))
-                                        .togetherWith(slideOutHorizontally(tween(180)) { (-it * 0.25f * dir).toInt() } + fadeOut(tween(140)))
+                                    (slideInHorizontally(tween(260, easing = CubicBezierEasing(0.20f, 0.90f, 0.30f, 1.0f))) { (it * 0.25f * dir).toInt() } + fadeIn(SonoraMotion.emphasizedTween(200)))
+                                        .togetherWith(slideOutHorizontally(SonoraMotion.emphasizedTween(170)) { (-it * 0.25f * dir).toInt() } + fadeOut(SonoraMotion.emphasizedTween(120)))
                                 },
                                 label = "exprTitleSlide"
                             ) { shownTrack ->
@@ -2744,7 +2840,7 @@ fun NowPlayingScreen(
 
                                 val exprHeartScale by animateFloatAsState(
                                     targetValue = if (isFavorite) 1.16f else 1f,
-                                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 460f),
+                                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 322f),
                                     label = "exprHeartBounce"
                                 )
                                 Surface(
@@ -2920,8 +3016,8 @@ fun NowPlayingScreen(
                                 AnimatedContent(
                                     targetState = isPlaying,
                                     transitionSpec = {
-                                        (scaleIn(initialScale = 0.78f, animationSpec = SonoraMotion.tactileSpring()) + fadeIn(tween(150)))
-                                            .togetherWith(scaleOut(targetScale = 0.78f, animationSpec = tween(120)) + fadeOut(tween(120)))
+                                        (scaleIn(initialScale = 0.78f, animationSpec = SonoraMotion.tactileSpring()) + fadeIn(SonoraMotion.emphasizedTween(160)))
+                                            .togetherWith(scaleOut(targetScale = 0.78f, animationSpec = SonoraMotion.emphasizedTween(110)) + fadeOut(SonoraMotion.emphasizedTween(100)))
                                     },
                                     label = "exprPlayPauseMorph"
                                 ) { playing ->
@@ -2983,12 +3079,12 @@ fun NowPlayingScreen(
                     ) {
                         val exprShuffleBg by animateColorAsState(
                             targetValue = if (shuffleEnabled) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            animationSpec = tween(240),
+                            animationSpec = SonoraMotion.emphasizedTween(240),
                             label = "exprShuffleBg"
                         )
                         val exprShuffleFg by animateColorAsState(
                             targetValue = if (shuffleEnabled) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = tween(240),
+                            animationSpec = SonoraMotion.emphasizedTween(240),
                             label = "exprShuffleFg"
                         )
                         FilledTonalButton(
@@ -3011,12 +3107,12 @@ fun NowPlayingScreen(
 
                         val exprLyricsBg by animateColorAsState(
                             targetValue = if (showLyrics) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            animationSpec = tween(260),
+                            animationSpec = SonoraMotion.emphasizedTween(240),
                             label = "exprLyricsBg"
                         )
                         val exprLyricsFg by animateColorAsState(
                             targetValue = if (showLyrics) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = tween(260),
+                            animationSpec = SonoraMotion.emphasizedTween(240),
                             label = "exprLyricsFg"
                         )
                         FilledTonalButton(
@@ -3039,12 +3135,12 @@ fun NowPlayingScreen(
 
                         val exprRepeatBg by animateColorAsState(
                             targetValue = if (isRepeatActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            animationSpec = tween(240),
+                            animationSpec = SonoraMotion.emphasizedTween(240),
                             label = "exprRepeatBg"
                         )
                         val exprRepeatFg by animateColorAsState(
                             targetValue = if (isRepeatActive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = tween(240),
+                            animationSpec = SonoraMotion.emphasizedTween(240),
                             label = "exprRepeatFg"
                         )
                         FilledTonalButton(
@@ -3162,7 +3258,7 @@ fun NowPlayingScreen(
                                 )
                                 AnimatedContent(
                                     targetState = if (sleepActive) "Сон: $sleepShortLabel" else "Таймер (удерж.)",
-                                    transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(120))) },
+                                    transitionSpec = { fadeIn(SonoraMotion.emphasizedTween(180)).togetherWith(fadeOut(SonoraMotion.emphasizedTween(110))) },
                                     label = "exprTimerSub"
                                 ) { sub ->
                                     Text(
@@ -3276,6 +3372,20 @@ fun NowPlayingScreen(
                     com.example.musicplayer.ui.theme.CoverShapeStyle.entries.firstOrNull { it.name == saved }
                 } ?: coverShapeStyle
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = openProgressProvider()
+                        alpha = if (p >= 0.999f) 1f else ((p - 0.60f) / 0.36f).coerceIn(0f, 1f)
+                        if (isSwipeDismissGlobal) {
+                            translationY = dismissStartOffsetYPx * p
+                            val s = 1f - (1f - dismissStartScale) * p
+                            scaleX = s
+                            scaleY = s
+                        }
+                    }
+            ) {
             ExpressiveShowcaseLayouts(
                 playerStyle = playerStyle,
                 isWavySeekbar = isWavySeekbar,
@@ -3353,6 +3463,7 @@ fun NowPlayingScreen(
                     morphingCoverOrLyrics(modifier, 28.dp, 28.dp)
                 }
             )
+            }
         } else {
             Column(
                 modifier = Modifier
@@ -3367,13 +3478,29 @@ fun NowPlayingScreen(
             ) {
                 val staggerHeaderMod = Modifier.graphicsLayer {
                     val p = openProgressProvider()
-                    alpha = ((p - 0.14f) / 0.52f).coerceIn(0f, 1f)
-                    translationY = with(density) { -(1f - p) * 14.dp.toPx() }
+                    if (isSwipeDismissGlobal) {
+                        alpha = ((p - 0.76f) / 0.24f).coerceIn(0f, 1f)
+                        translationY = dismissStartOffsetYPx
+                        scaleX = dismissStartScale
+                        scaleY = dismissStartScale
+                    } else {
+                        val t = if (isOpenTarget) ((p - 0.54f) / 0.44f).coerceIn(0f, 1f) else ((p - 0.72f) / 0.26f).coerceIn(0f, 1f)
+                        alpha = t
+                        translationY = with(density) { -(1f - t) * 8.dp.toPx() }
+                    }
                 }
                 val staggerControlsMod = Modifier.graphicsLayer {
                     val p = openProgressProvider()
-                    alpha = ((p - 0.16f) / 0.54f).coerceIn(0f, 1f)
-                    translationY = with(density) { (1f - p) * 20.dp.toPx() }
+                    if (isSwipeDismissGlobal) {
+                        alpha = ((p - 0.76f) / 0.24f).coerceIn(0f, 1f)
+                        translationY = dismissStartOffsetYPx
+                        scaleX = dismissStartScale
+                        scaleY = dismissStartScale
+                    } else {
+                        val t = if (isOpenTarget) ((p - 0.56f) / 0.42f).coerceIn(0f, 1f) else ((p - 0.72f) / 0.26f).coerceIn(0f, 1f)
+                        alpha = t
+                        translationY = with(density) { (1f - t) * 10.dp.toPx() }
+                    }
                 }
 
                 Column(
@@ -3397,6 +3524,7 @@ fun NowPlayingScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .zIndex(if (!showLyrics) 2f else 0f)
                         .padding(
                             vertical = dpLerp(
                                 if (isCompactPortrait) 4.dp else 8.dp,
@@ -4299,6 +4427,7 @@ private fun SquigglyProgressBar(
         }
     }
 
+    val wavePath = remember { Path() }
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
@@ -4377,20 +4506,20 @@ private fun SquigglyProgressBar(
         }
 
         if (thumbX > 0f) {
-            val path = Path()
+            wavePath.rewind()
             var x = 0f
             val step = 2.dp.toPx()
             while (x <= thumbX) {
                 val angle = (x / wavelengthPx) * (2f * Math.PI).toFloat() + phase
                 val y = centerY + sin(angle) * ampPx
-                if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
+                if (x == 0f) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
                 x += step
             }
             val endAngle = (thumbX / wavelengthPx) * (2f * Math.PI).toFloat() + phase
-            path.lineTo(thumbX, centerY + sin(endAngle) * ampPx)
+            wavePath.lineTo(thumbX, centerY + sin(endAngle) * ampPx)
 
             drawPath(
-                path = path,
+                path = wavePath,
                 color = activeColor,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
@@ -5381,11 +5510,11 @@ private fun ExpressiveShowcaseLayouts(
                                         transitionSpec = {
                                             val ease = CubicBezierEasing(0.18f, 0.92f, 0.28f, 1.0f)
                                             (slideInVertically(tween(340, easing = ease)) { (it * 0.42f).toInt() } +
-                                                fadeIn(tween(260)) +
-                                                scaleIn(initialScale = 0.96f, animationSpec = tween(300)))
+                                                fadeIn(SonoraMotion.emphasizedTween(260)) +
+                                                scaleIn(initialScale = 0.96f, animationSpec = SonoraMotion.emphasizedTween(300)))
                                                 .togetherWith(
-                                                    slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { (-it * 0.36f).toInt() } +
-                                                        fadeOut(tween(180))
+                                                    slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { (-it * 0.36f).toInt() } +
+                                                        fadeOut(SonoraMotion.emphasizedTween(140))
                                                 )
                                         },
                                         label = "thumbRailLyricRoll"
@@ -5810,7 +5939,7 @@ private fun AppleMusicPlayerLayout(
 
     val artScale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.88f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 251f),
         label = "appleMusicArtScale"
     )
 
@@ -5971,7 +6100,7 @@ private fun AppleMusicPlayerLayout(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val barHeight by animateFloatAsState(
                         targetValue = if (isDraggingSlider) 7f else 4f,
-                        animationSpec = tween(160),
+                        animationSpec = SonoraMotion.emphasizedTween(180),
                         label = "amSeekBarH"
                     )
                     Canvas(

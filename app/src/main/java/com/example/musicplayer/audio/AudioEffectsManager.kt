@@ -59,8 +59,24 @@ object AudioEffectsController {
         EqPreset("Рок", listOf(450, 200, -150, 250, 450)),
         EqPreset("Поп", listOf(-100, 250, 400, 200, -100)),
         EqPreset("Электро", listOf(500, 250, -100, 300, 500)),
-        EqPreset("Вокал", listOf(-250, -100, 400, 350, 100))
+        EqPreset("Вокал", listOf(-250, -100, 400, 350, 100)),
+        EqPreset("Хип-хоп", listOf(600, 400, -100, 150, 350)),
+        EqPreset("Классика", listOf(150, 50, -100, 250, 300)),
+        EqPreset("Акустика", listOf(-100, 100, 300, 350, 150)),
+        EqPreset("Наушники", listOf(400, 150, -200, 250, 400)),
+        EqPreset("Саб-бас", listOf(700, 450, -50, -100, 200)),
+        EqPreset("Вокал+", listOf(-350, -150, 500, 450, 150)),
+        EqPreset("Диалог", listOf(-400, -200, 600, 500, 200)),
+        EqPreset("Метал", listOf(400, 100, -500, 300, 500)),
+        EqPreset("Кино", listOf(500, 300, -100, 350, 400)),
+        EqPreset("Авто", listOf(600, 300, -200, 300, 200)),
+        EqPreset("BT-колонка", listOf(500, 350, 0, 450, 150)),
+        EqPreset("Ночной", listOf(400, 200, -50, -250, -350))
     )
+
+    fun resetFlat(context: Context) {
+        applyPreset(context, builtInPresets.first())
+    }
 
     fun attachToSession(context: Context, audioSessionId: Int) {
         if (audioSessionId == 0 || audioSessionId == currentSessionId) return
@@ -179,6 +195,9 @@ object AudioEffectsController {
             .apply()
     }
 
+    /** Троттлинг записи во время drag ползунков. */
+    private var lastSaveMs = 0L
+
     fun setBandLevel(context: Context, bandIndex: Int, levelMb: Int) {
         val clamped = levelMb.coerceIn(minLevelMb, maxLevelMb)
         try {
@@ -190,7 +209,16 @@ object AudioEffectsController {
         }
         bands = updated
         selectedPresetName = "Свой"
-        persistBandsAndPreset(context, updated, "Свой")
+        val now = System.currentTimeMillis()
+        if (now - lastSaveMs > 200) {
+            lastSaveMs = now
+            persistBandsAndPreset(context, updated, "Свой")
+        }
+    }
+
+    /** Сбросить отложенное сохранение (при отпускании пальца). */
+    fun flushBands(context: Context) {
+        persistBandsAndPreset(context, bands, selectedPresetName)
     }
 
     fun applyPreset(context: Context, preset: EqPreset) {

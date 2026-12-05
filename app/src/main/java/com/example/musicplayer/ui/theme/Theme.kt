@@ -163,7 +163,7 @@ fun MusicPlayerTheme(
     content: @Composable () -> Unit
 ) {
     val colorAnimSpec = tween<Color>(
-        durationMillis = 280,
+        durationMillis = 450,
         easing = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
     )
     val targetScheme = resolveMusicColorScheme(

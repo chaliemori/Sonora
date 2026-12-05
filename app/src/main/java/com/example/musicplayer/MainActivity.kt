@@ -133,10 +133,32 @@ import java.util.UUID
 class MainActivity : ComponentActivity() {
 
     private var externalOpenUri by mutableStateOf<Uri?>(null)
+    private var externalSharedUris by mutableStateOf<List<Uri>>(emptyList())
 
     private fun extractExternalAudioUri(intent: Intent?): Uri? {
         if (intent?.action != Intent.ACTION_VIEW) return null
         return intent.data ?: intent.clipData?.getItemAt(0)?.uri
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSharedAudioUris(intent: Intent?): List<Uri> {
+        if (intent == null) return emptyList()
+        val result = mutableListOf<Uri>()
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let { result.add(it) }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val list = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                if (list != null) result.addAll(list)
+            }
+        }
+        intent.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { result.add(it) }
+            }
+        }
+        return result.distinctBy { it.toString() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -144,6 +166,9 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         extractExternalAudioUri(intent)?.let { uri ->
             externalOpenUri = uri
+        }
+        extractSharedAudioUris(intent).let { shared ->
+            if (shared.isNotEmpty()) externalSharedUris = externalSharedUris + shared
         }
     }
 
@@ -153,6 +178,7 @@ class MainActivity : ComponentActivity() {
         com.example.musicplayer.audio.ParametricEqController.ensureLoaded(applicationContext)
         com.example.musicplayer.data.LibraryFilterPrefs.ensureLoaded(applicationContext)
         externalOpenUri = extractExternalAudioUri(intent)
+        externalSharedUris = extractSharedAudioUris(intent)
 
         val customImageLoader = ImageLoader.Builder(applicationContext)
             .components {
@@ -232,6 +258,15 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            var importedUris by remember {
+                mutableStateOf(
+                    prefs.getStringSet("imported_uris", emptySet())
+                        ?.map { Uri.parse(it) }
+                        ?.sortedBy { it.toString() }
+                        ?: emptyList()
+                )
+            }
+
             var favoriteIds by remember {
                 mutableStateOf(
                     prefs.getStringSet("favorite_ids", emptySet())
@@ -282,6 +317,18 @@ class MainActivity : ComponentActivity() {
             var isPlaying by remember { mutableStateOf(false) }
             var positionMs by remember { mutableLongStateOf(0L) }
             var durationMs by remember { mutableLongStateOf(0L) }
+            // Покадровый тик: инвалидирует только перерисовку прогресс-баров (чтение
+            // в draw-скоупе), без рекомпозиции всего экрана. Прогресс идёт плавно по часам плеера.
+            var frameTick by remember { mutableIntStateOf(0) }
+            // Тик живёт только пока играет трек. Раньше он крутился вечно: на паузе
+            // приложение 120 раз в секунду инвалидировало весь экран — нагрев, троттлинг
+            // и ни одного свободного vsync для анимаций. Прогресс-барам тик на паузе
+            // не нужен, позиция берётся из контроллера отдельным состоянием.
+            LaunchedEffect(isPlaying) {
+                while (isPlaying) {
+                    androidx.compose.runtime.withFrameNanos { frameTick++ }
+                }
+            }
             var shuffleEnabled by remember { mutableStateOf(prefs.getBoolean("shuffle_enabled", false)) }
             var repeatMode by remember {
                 mutableIntStateOf(
@@ -383,6 +430,12 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().putStringSet("folder_uris", distinct.map { it.toString() }.toSet()).commit()
             }
 
+            fun saveImportedUris(updated: List<Uri>) {
+                val distinct = updated.distinctBy { it.toString() }
+                importedUris = distinct
+                prefs.edit().putStringSet("imported_uris", distinct.map { it.toString() }.toSet()).commit()
+            }
+
             fun saveFavorites(updated: Set<Long>) {
                 favoriteIds = updated
                 prefs.edit().putStringSet("favorite_ids", updated.map { it.toString() }.toSet()).commit()
@@ -430,7 +483,8 @@ class MainActivity : ComponentActivity() {
                                 folderUris = folders,
                                 minDurationMs = durSec * 1000L,
                                 hideDuplicates = dedup,
-                                ignoreJunkFolders = ignoreJunk
+                                ignoreJunkFolders = ignoreJunk,
+                                importedUris = importedUris
                             ) { count, msg ->
                                 scannedFilesCount = count
                                 scanStatusText = msg
@@ -463,6 +517,28 @@ class MainActivity : ComponentActivity() {
                         lastScanFinishedAtMs = System.currentTimeMillis()
                     }
                 }
+            }
+
+            fun importUris(newUris: List<Uri>) {
+                val fresh = newUris.filter { candidate ->
+                    importedUris.none { it.toString() == candidate.toString() } &&
+                        tracks.none { it.contentUri.toString() == candidate.toString() }
+                }
+                if (fresh.isEmpty()) {
+                    Toast.makeText(context, "Эти файлы уже в библиотеке", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                fresh.forEach { uri ->
+                    try {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+                saveImportedUris(importedUris + fresh)
+                triggerScan(folders = selectedFolderUris, forceClearCovers = false)
             }
 
             fun saveHideDuplicatesPref(enabled: Boolean) {
@@ -554,6 +630,12 @@ class MainActivity : ComponentActivity() {
                     saveCachedTracksToDisk(context, updatedTracks)
                 }
                 Toast.makeText(context, "Файл удалён", Toast.LENGTH_SHORT).show()
+            }
+
+            val importFilesLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenMultipleDocuments()
+            ) { picked ->
+                if (picked.isNotEmpty()) importUris(picked)
             }
 
             val deleteLauncher = rememberLauncherForActivityResult(
@@ -846,6 +928,9 @@ class MainActivity : ComponentActivity() {
 
             val coverAccentCache = remember { mutableMapOf<Long, Color>() }
             var lastCoverAccent by remember { mutableStateOf(Color(0xFF6750A4)) }
+            var isPlayerMorphAnimating by remember { mutableStateOf(false) }
+            var controllerQueueIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+            var playQueueSyncJob by remember { mutableStateOf<Job?>(null) }
 
             LaunchedEffect(currentTrack?.id, currentTrack?.contentUri) {
                 val track = currentTrack ?: run {
@@ -862,6 +947,9 @@ class MainActivity : ComponentActivity() {
                     coverAccentCache[track.id] = dom
                     bmp to dom
                 }
+                while (isPlayerMorphAnimating) {
+                    delay(16L)
+                }
                 coverBitmap = result.first
                 lastCoverAccent = result.second
             }
@@ -876,22 +964,57 @@ class MainActivity : ComponentActivity() {
                 loopStartMs = null
                 loopEndMs = null
                 val safeIndex = startIndex.coerceIn(0, queue.lastIndex)
-                val items = queue.map(::buildMediaItem)
+                val targetTrack = queue[safeIndex]
 
                 shuffleEnabled = shuffle
-                prefs.edit().putBoolean("shuffle_enabled", shuffle).commit()
+                prefs.edit().putBoolean("shuffle_enabled", shuffle).apply()
 
-                mc.setMediaItems(items, safeIndex, 0L)
+                currentTrack = targetTrack
+                isPlaying = true
+                durationMs = targetTrack.durationMs
+                positionMs = 0L
+
+                val queueIds = queue.map { it.id }
+                if (mc.mediaItemCount == queue.size && controllerQueueIds == queueIds) {
+                    mc.shuffleModeEnabled = shuffle
+                    mc.repeatMode = repeatMode
+                    mc.seekTo(safeIndex, 0L)
+                    mc.prepare()
+                    mc.play()
+                    playQueueSyncJob?.cancel()
+                    playQueueSyncJob = scope.launch {
+                        while (isPlayerMorphAnimating) delay(16L)
+                        savePlaybackState(track = targetTrack, posMs = 0L, queue = queue)
+                    }
+                    return
+                }
+
+                playQueueSyncJob?.cancel()
+                controllerQueueIds = emptyList()
+                mc.setMediaItem(buildMediaItem(targetTrack))
                 mc.shuffleModeEnabled = shuffle
                 mc.repeatMode = repeatMode
                 mc.prepare()
                 mc.play()
 
-                currentTrack = queue[safeIndex]
-                isPlaying = true
-                durationMs = queue[safeIndex].durationMs
-                positionMs = 0L
-                savePlaybackState(track = queue[safeIndex], posMs = 0L, queue = queue)
+                playQueueSyncJob = scope.launch {
+                    val (beforeItems, afterItems) = withContext(Dispatchers.Default) {
+                        val before = if (safeIndex > 0) queue.subList(0, safeIndex).map(::buildMediaItem) else emptyList()
+                        val after = if (safeIndex + 1 < queue.size) queue.subList(safeIndex + 1, queue.size).map(::buildMediaItem) else emptyList()
+                        before to after
+                    }
+                    while (isPlayerMorphAnimating) delay(16L)
+                    if (currentTrack?.id == targetTrack.id && activeQueue == queue) {
+                        if (beforeItems.isNotEmpty()) {
+                            mc.addMediaItems(0, beforeItems)
+                        }
+                        if (afterItems.isNotEmpty()) {
+                            mc.addMediaItems(mc.mediaItemCount, afterItems)
+                        }
+                        controllerQueueIds = queueIds
+                        savePlaybackState(track = targetTrack, posMs = 0L, queue = queue)
+                    }
+                }
             }
 
             fun playNext(track: LocalTrack) {
@@ -903,6 +1026,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val insertIdx = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
                 mc.addMediaItem(insertIdx, buildMediaItem(track))
+                controllerQueueIds = emptyList()
                 val updated = activeQueue.toMutableList()
                 updated.add(insertIdx.coerceIn(0, updated.size), track)
                 activeQueue = updated
@@ -918,6 +1042,7 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 mc.addMediaItem(buildMediaItem(track))
+                controllerQueueIds = emptyList()
                 val updated = activeQueue + track
                 activeQueue = updated
                 savePlaybackState(queue = updated)
@@ -929,6 +1054,7 @@ class MainActivity : ComponentActivity() {
                 if (index !in activeQueue.indices) return
                 if (index in 0 until mc.mediaItemCount) {
                     mc.removeMediaItem(index)
+                    controllerQueueIds = emptyList()
                 }
                 val updated = activeQueue.toMutableList().also { it.removeAt(index) }
                 activeQueue = updated
@@ -983,6 +1109,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(externalSharedUris) {
+                val shared = externalSharedUris
+                if (shared.isEmpty()) return@LaunchedEffect
+                externalSharedUris = emptyList()
+                importUris(shared)
+            }
+
             LaunchedEffect(externalOpenUri, controller) {
                 val extUri = externalOpenUri ?: return@LaunchedEffect
                 if (controller == null) return@LaunchedEffect
@@ -1026,6 +1159,7 @@ class MainActivity : ComponentActivity() {
                 if (fromIndex !in activeQueue.indices || toIndex !in activeQueue.indices || fromIndex == toIndex) return
                 if (fromIndex in 0 until mc.mediaItemCount && toIndex in 0 until mc.mediaItemCount) {
                     mc.moveMediaItem(fromIndex, toIndex)
+                    controllerQueueIds = emptyList()
                 }
                 val updated = activeQueue.toMutableList()
                 val moved = updated.removeAt(fromIndex)
@@ -1043,6 +1177,7 @@ class MainActivity : ComponentActivity() {
                 val upcoming = activeQueue.subList(curIdx + 1, activeQueue.size).shuffled()
                 val updated = head + upcoming
                 mc.replaceMediaItems(curIdx + 1, mc.mediaItemCount, upcoming.map(::buildMediaItem))
+                controllerQueueIds = emptyList()
                 activeQueue = updated
                 savePlaybackState(queue = updated)
                 Toast.makeText(context, "Следующие треки перемешаны", Toast.LENGTH_SHORT).show()
@@ -1054,6 +1189,7 @@ class MainActivity : ComponentActivity() {
                 val curIdx = mc.currentMediaItemIndex.coerceIn(0, activeQueue.lastIndex)
                 if (curIdx + 1 < mc.mediaItemCount) {
                     mc.removeMediaItems(curIdx + 1, mc.mediaItemCount)
+                    controllerQueueIds = emptyList()
                 }
                 val updated = activeQueue.take(curIdx + 1)
                 activeQueue = updated
@@ -1141,7 +1277,9 @@ class MainActivity : ComponentActivity() {
             var originCornerDp by remember { mutableFloatStateOf(28f) }
             var originCoverCornerDp by remember { mutableFloatStateOf(22f) }
             var originIsMiniPlayer by remember { mutableStateOf(true) }
+            var hasFreshTrackOrigin by remember { mutableStateOf(false) }
             var dismissedBySwipe by remember { mutableStateOf(false) }
+            var isSwipeDragging by remember { mutableStateOf(false) }
             val playerOpenProgress = remember { Animatable(0f) }
             val swipeOffsetPx = remember { Animatable(0f) }
             var swipeStartOffsetPx by remember { mutableFloatStateOf(0f) }
@@ -1150,8 +1288,13 @@ class MainActivity : ComponentActivity() {
             val overlayScope = rememberCoroutineScope()
 
             BackHandler(enabled = isNowPlayingOpen) {
+                isSwipeDragging = false
                 dismissedBySwipe = false
                 originIsMiniPlayer = true
+                miniContainerRect?.let { originContainerRect = it }
+                miniCoverRect?.let { originCoverRect = it }
+                originCornerDp = 28f
+                originCoverCornerDp = 22f
                 isNowPlayingOpen = false
             }
 
@@ -1176,32 +1319,42 @@ class MainActivity : ComponentActivity() {
                 val playerVisibleTarget = isNowPlayingOpen && activeTrack != null
                 LaunchedEffect(playerVisibleTarget) {
                     if (playerVisibleTarget) {
+                        isSwipeDragging = false
                         dismissedBySwipe = false
                         swipeStartOffsetPx = 0f
                         swipeOffsetPx.snapTo(0f)
-                        playerOpenProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(
-                                durationMillis = 620,
-                                easing = CubicBezierEasing(0.12f, 0.96f, 0.22f, 1.0f)
+                        isPlayerMorphAnimating = true
+                        try {
+                            // Даём 1 кадру скомпоновать NowPlayingScreen, чтобы часы анимации
+                            // стартовали только когда первый кадр готов (без телепорта).
+                            androidx.compose.runtime.withFrameNanos { }
+                            playerOpenProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = SonoraMotion.containerTween()
                             )
-                        )
+                        } finally {
+                            isPlayerMorphAnimating = false
+                        }
                     } else if (playerOpenProgress.value > 0f) {
+                        isSwipeDragging = false
                         originIsMiniPlayer = true
                         miniContainerRect?.let { originContainerRect = it }
                         miniCoverRect?.let { originCoverRect = it }
                         originCornerDp = 28f
                         originCoverCornerDp = 22f
-                        playerOpenProgress.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(
-                                durationMillis = if (dismissedBySwipe) 320 else 380,
-                                easing = CubicBezierEasing(0.16f, 0.94f, 0.26f, 1.0f)
+                        isPlayerMorphAnimating = true
+                        try {
+                            playerOpenProgress.animateTo(
+                                targetValue = 0f,
+                                animationSpec = SonoraMotion.containerTween()
                             )
-                        )
+                        } finally {
+                            isPlayerMorphAnimating = false
+                        }
                         swipeStartOffsetPx = 0f
                         swipeOffsetPx.snapTo(0f)
                         dismissedBySwipe = false
+                        hasFreshTrackOrigin = false
                     }
                 }
 
@@ -1218,14 +1371,30 @@ class MainActivity : ComponentActivity() {
                             val startRect = originContainerRect
                             val targetOpen = isNowPlayingOpen && currentTrack != null
                             val activeDragY = when {
-                                dismissedBySwipe -> swipeStartOffsetPx * prog
+                                dismissedBySwipe -> swipeStartOffsetPx
                                 targetOpen -> swipeOffsetPx.value * prog
                                 else -> 0f
                             }
                             val dragCornerFrac = (activeDragY / swipeThresholdPx).coerceIn(0f, 1f)
                             val releaseCornerDp = 32f * dragCornerFrac
-                            if (prog >= 0.999f || startRect == null || size.width <= 0f || size.height <= 0f) {
-                                if (releaseCornerDp > 0.2f && size.width > 0f && size.height > 0f) {
+                            if (startRect == null || size.width <= 0f || size.height <= 0f) {
+                                val fallbackCornerDp = if (prog >= 0.999f) releaseCornerDp else 28f * (1f - prog)
+                                if (fallbackCornerDp > 0.2f && size.width > 0f && size.height > 0f) {
+                                    val rPx = with(density) { fallbackCornerDp.dp.toPx() }
+                                    return Outline.Rounded(
+                                        RoundRect(
+                                            left = 0f,
+                                            top = 0f,
+                                            right = size.width,
+                                            bottom = size.height,
+                                            cornerRadius = CornerRadius(rPx, rPx)
+                                        )
+                                    )
+                                }
+                                return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
+                            }
+                            if (prog >= 0.999f && !dismissedBySwipe) {
+                                if (releaseCornerDp > 0.2f) {
                                     val rPx = with(density) { releaseCornerDp.dp.toPx() }
                                     return Outline.Rounded(
                                         RoundRect(
@@ -1239,15 +1408,38 @@ class MainActivity : ComponentActivity() {
                                 }
                                 return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
                             }
-                            val l = startRect.left * (1f - prog)
-                            val t = startRect.top * (1f - prog)
-                            val r = startRect.right + (size.width - startRect.right) * prog
-                            val b = startRect.bottom + (size.height - startRect.bottom) * prog
-                            val cornerDp = if (dismissedBySwipe) {
-                                originCornerDp + (releaseCornerDp - originCornerDp) * prog
+                            // При закрытии свайпом интерполируем напрямую из экранного прямоугольника
+                            // в момент отпускания пальца в мини-плеер (без двойного смещения/скачка).
+                            val endLeft: Float
+                            val endTop: Float
+                            val endRight: Float
+                            val endBottom: Float
+                            val endCornerDp: Float
+                            if (dismissedBySwipe) {
+                                val relShrink = (swipeStartOffsetPx / (swipeThresholdPx * 2.4f)).coerceIn(0f, 1f) * 0.085f
+                                val relScale = 1f - relShrink
+                                val relW = size.width * relScale
+                                val relH = size.height * relScale
+                                endLeft = (size.width - relW) * 0.5f
+                                endTop = (size.height - relH) * 0.5f + swipeStartOffsetPx
+                                endRight = endLeft + relW
+                                endBottom = endTop + relH
+                                endCornerDp = releaseCornerDp
                             } else {
-                                originCornerDp * (1f - prog)
+                                endLeft = 0f
+                                endTop = 0f
+                                endRight = size.width
+                                endBottom = size.height
+                                endCornerDp = 0f
                             }
+                            // Лист растёт из мини-плеера во все четыре стороны, как в эталоне:
+                            // на кадре старта рамка совпадает с плашкой 1:1 (никакого «прыжка»
+                            // из середины экрана), на кадре финиша — с экраном.
+                            val l = startRect.left + (endLeft - startRect.left) * prog
+                            val t = startRect.top + (endTop - startRect.top) * prog
+                            val r = startRect.right + (endRight - startRect.right) * prog
+                            val b = startRect.bottom + (endBottom - startRect.bottom) * prog
+                            val cornerDp = originCornerDp + (endCornerDp - originCornerDp) * prog
                             val rad = with(density) { cornerDp.coerceAtLeast(0f).dp.toPx() }
                             return Outline.Rounded(
                                 RoundRect(
@@ -1267,22 +1459,10 @@ class MainActivity : ComponentActivity() {
                     color = androidx.compose.material3.MaterialTheme.colorScheme.background
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    val pNow = playerOpenProgress.value
-                                    val targetOpen = isNowPlayingOpen && currentTrack != null
-                                    val dragLift = if (targetOpen && swipeOffsetPx.value > 0f) {
-                                        (swipeOffsetPx.value / (swipeThresholdPx * 3f)).coerceIn(0f, 1f) * 0.025f
-                                    } else {
-                                        0f
-                                    }
-                                    val bgScale = 1f - 0.055f * pNow + dragLift
-                                    scaleX = bgScale
-                                    scaleY = bgScale
-                                }
-                        ) {
+                        // Как в эталонном видео: библиотека остаётся неподвижной под листом,
+                        // поэтому координаты мини-плеера (boundsInRoot) никогда не искажаются
+                        // во время перекомпозиций при открытом плеере.
+                        Box(modifier = Modifier.fillMaxSize()) {
                             LibraryScreen(
                                 tracks = tracks,
                             playlists = playlists,
@@ -1294,9 +1474,11 @@ class MainActivity : ComponentActivity() {
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             playbackProgressProvider = {
+                                frameTick // перерисовка по кадрам, см. выше
                                 val cur = currentTrack
                                 val dur = if (durationMs > 0L) durationMs else (cur?.durationMs ?: 0L)
-                                if (dur > 0L) (positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+                                val pos = controller?.let { it.currentPosition.coerceAtLeast(0L) } ?: positionMs
+                                if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
                             },
                             darkTheme = darkTheme,
                             amoledTheme = amoledTheme,
@@ -1338,12 +1520,30 @@ class MainActivity : ComponentActivity() {
                                 saveFolders(updated)
                                 triggerScan(folders = updated, forceClearCovers = false)
                             },
+                            importedUris = importedUris,
+                            onImportFilesClick = {
+                                importFilesLauncher.launch(arrayOf("audio/*"))
+                            },
+                            onRemoveImportedUri = { uriToRemove ->
+                                val updated = importedUris.filterNot { it.toString() == uriToRemove.toString() }
+                                saveImportedUris(updated)
+                                triggerScan(folders = selectedFolderUris, forceClearCovers = false)
+                            },
                             onSelectTrack = { index, list ->
+                                if (!hasFreshTrackOrigin) {
+                                    originIsMiniPlayer = true
+                                    originContainerRect = miniContainerRect
+                                    originCoverRect = miniCoverRect
+                                    originCornerDp = 28f
+                                    originCoverCornerDp = 22f
+                                }
+                                hasFreshTrackOrigin = false
                                 playQueue(queue = list, startIndex = index, shuffle = shuffleEnabled)
                                 isNowPlayingOpen = true
                             },
                             onShuffleAll = { list ->
                                 if (list.isNotEmpty()) {
+                                    hasFreshTrackOrigin = false
                                     originIsMiniPlayer = true
                                     originContainerRect = miniContainerRect
                                     originCoverRect = miniCoverRect
@@ -1387,18 +1587,25 @@ class MainActivity : ComponentActivity() {
                             miniPlayerAlphaProvider = {
                                 val p = playerOpenProgress.value
                                 val targetOpen = isNowPlayingOpen && currentTrack != null
-                                when {
-                                    !originIsMiniPlayer && targetOpen -> 1f
-                                    targetOpen -> if (p <= 0.14f) 1f else 0f
-                                    else -> if (p <= 0.22f) 1f else 0f
+                                // Плавные фейды вместо ступенек: мини-плеер гаснет в начале
+                                // открытия и проявляется к концу закрытия (без «попа»).
+                                if (!originIsMiniPlayer && targetOpen) {
+                                    1f
+                                } else if (targetOpen) {
+                                    1f - ((p - 0.05f) / 0.4f).coerceIn(0f, 1f)
+                                } else {
+                                    ((0.85f - p) / 0.4f).coerceIn(0f, 1f)
                                 }
                             },
                             isMiniPlayerInteractive = !playerVisibleTarget,
+                            playerOpenProgressProvider = { playerOpenProgress.value },
+                            playerOpenTargetProvider = { isNowPlayingOpen && currentTrack != null },
                             onMiniPlayerBounds = { cRect, kRect ->
                                 miniContainerRect = cRect
                                 miniCoverRect = kRect
                             },
                             onTrackTapOrigin = { rowRect, coverRect ->
+                                hasFreshTrackOrigin = true
                                 originIsMiniPlayer = rowRect == null
                                 originContainerRect = rowRect ?: miniContainerRect
                                 originCoverRect = coverRect ?: miniCoverRect
@@ -1407,6 +1614,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenNowPlaying = {
                                 if (currentTrack != null) {
+                                    hasFreshTrackOrigin = false
                                     originIsMiniPlayer = true
                                     originContainerRect = miniContainerRect
                                     originCoverRect = miniCoverRect
@@ -1430,13 +1638,19 @@ class MainActivity : ComponentActivity() {
                                         } else {
                                             0f
                                         }
-                                        alpha = (0.44f * p * (1f - dragRel * 0.55f)).coerceIn(0f, 0.44f)
+                                        alpha = (0.32f * p * (1f - dragRel * 0.55f)).coerceIn(0f, 0.32f)
                                     }
                                     .background(Color.Black)
                             )
                         }
 
                         if (showNowPlayingOverlay && activeTrack != null) {
+                            val dismissStartScale = if (dismissedBySwipe) {
+                                1f - (swipeStartOffsetPx / (swipeThresholdPx * 2.4f)).coerceIn(0f, 1f) * 0.085f
+                            } else {
+                                1f
+                            }
+                            val dismissStartOffsetY = if (dismissedBySwipe) swipeStartOffsetPx else 0f
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1445,29 +1659,33 @@ class MainActivity : ComponentActivity() {
                                         val prog = playerOpenProgress.value
                                         val targetOpen = isNowPlayingOpen && currentTrack != null
                                         val activeDragY = when {
-                                            dismissedBySwipe -> swipeStartOffsetPx * prog
+                                            dismissedBySwipe -> 0f
                                             targetOpen -> swipeOffsetPx.value * prog
                                             else -> 0f
                                         }
                                         val dragShrink = (activeDragY / (swipeThresholdPx * 2.4f)).coerceIn(0f, 1f) * 0.085f
                                         val dScale = 1f - dragShrink
-                                        scaleX = dScale
-                                        scaleY = dScale
-                                        translationY = activeDragY
                                         if (originContainerRect != null) {
+                                            // Контент не масштабируется во время морфа: рамка и так
+                                            // растёт от мини-плеера до экрана, а при свайп-закрытии
+                                            // containerMorphShape сам интерполирует экранный rect отпускания.
+                                            scaleX = dScale
+                                            scaleY = dScale
+                                            translationY = activeDragY
                                             clip = true
                                             shape = containerMorphShape
-                                            alpha = if (targetOpen) {
-                                                (prog / 0.07f).coerceIn(0f, 1f)
-                                            } else {
-                                                (prog / 0.16f).coerceIn(0f, 1f)
-                                            }
+                                            alpha = 1f
                                         } else {
-                                            val sc = 0.94f + 0.06f * prog
-                                            scaleX = dScale * sc
-                                            scaleY = dScale * sc
-                                            translationY = activeDragY + (1f - prog) * size.height * 0.16f
-                                            alpha = (prog / 0.22f).coerceIn(0f, 1f)
+                                            scaleX = dScale
+                                            scaleY = dScale
+                                            translationY = if (dismissedBySwipe) {
+                                                swipeStartOffsetPx * prog + (1f - prog) * size.height * 0.16f
+                                            } else {
+                                                activeDragY + (1f - prog) * size.height * 0.16f
+                                            }
+                                            clip = true
+                                            shape = containerMorphShape
+                                            alpha = (prog * 1.6f).coerceIn(0f, 1f)
                                         }
                                     }
                             ) {
@@ -1483,7 +1701,10 @@ class MainActivity : ComponentActivity() {
                                     playbackPitch = playbackPitch,
                                     loopStartMs = loopStartMs,
                                     loopEndMs = loopEndMs,
-                                    positionMsProvider = { positionMs },
+                                    positionMsProvider = {
+                                        frameTick // см. выше: покадровый прогресс без рекомпозиции
+                                        controller?.let { it.currentPosition.coerceAtLeast(0L) } ?: positionMs
+                                    },
                                     durationMs = if (durationMs > 0L) durationMs else activeTrack.durationMs,
                                     shuffleEnabled = shuffleEnabled,
                                     repeatMode = repeatMode,
@@ -1495,25 +1716,41 @@ class MainActivity : ComponentActivity() {
                                     originCoverRect = originCoverRect,
                                     originCoverCornerDp = originCoverCornerDp,
                                     isOpenTarget = playerVisibleTarget,
+                                    isSwipeActiveProvider = { isSwipeDragging || dismissedBySwipe || swipeOffsetPx.value > 0.5f },
+                                    isMorphAnimating = isPlayerMorphAnimating,
+                                    dismissStartScale = dismissStartScale,
+                                    dismissStartOffsetYPx = dismissStartOffsetY,
                                     onClose = {
+                                        isSwipeDragging = false
                                         dismissedBySwipe = false
                                         originIsMiniPlayer = true
+                                        miniContainerRect?.let { originContainerRect = it }
+                                        miniCoverRect?.let { originCoverRect = it }
+                                        originCornerDp = 28f
+                                        originCoverCornerDp = 22f
                                         isNowPlayingOpen = false
                                     },
                                     onSwipeDragDelta = { dragDelta ->
+                                        isSwipeDragging = true
                                         overlayScope.launch {
                                             swipeOffsetPx.snapTo((swipeOffsetPx.value + dragDelta).coerceAtLeast(0f))
                                         }
                                     },
                                     onSwipeDragCancel = {
+                                        isSwipeDragging = false
                                         overlayScope.launch {
                                             swipeOffsetPx.animateTo(0f, SonoraMotion.softSpring())
                                         }
                                     },
                                     onCloseBySwipe = {
+                                        isSwipeDragging = false
                                         swipeStartOffsetPx = swipeOffsetPx.value
                                         dismissedBySwipe = true
                                         originIsMiniPlayer = true
+                                        miniContainerRect?.let { originContainerRect = it }
+                                        miniCoverRect?.let { originCoverRect = it }
+                                        originCornerDp = 28f
+                                        originCoverCornerDp = 22f
                                         isNowPlayingOpen = false
                                     },
                                     onTogglePlayPause = {
@@ -1603,12 +1840,24 @@ class MainActivity : ComponentActivity() {
                                     onSaveQueueAsPlaylist = ::saveQueueAsPlaylist,
                                     onNavigateToArtist = { artistName ->
                                         libraryNavTarget = "artist" to artistName
+                                        isSwipeDragging = false
                                         dismissedBySwipe = false
+                                        originIsMiniPlayer = true
+                                        miniContainerRect?.let { originContainerRect = it }
+                                        miniCoverRect?.let { originCoverRect = it }
+                                        originCornerDp = 28f
+                                        originCoverCornerDp = 22f
                                         isNowPlayingOpen = false
                                     },
                                     onNavigateToAlbum = { albumName ->
                                         libraryNavTarget = "album" to albumName
+                                        isSwipeDragging = false
                                         dismissedBySwipe = false
+                                        originIsMiniPlayer = true
+                                        miniContainerRect?.let { originContainerRect = it }
+                                        miniCoverRect?.let { originCoverRect = it }
+                                        originCornerDp = 28f
+                                        originCoverCornerDp = 22f
                                         isNowPlayingOpen = false
                                     },
                                     onPrevious = ::skipPrevious,
