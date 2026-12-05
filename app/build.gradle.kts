@@ -55,7 +55,7 @@ if (!apkOutputDir.isNullOrBlank()) {
 
 android {
     namespace = "com.example.musicplayer"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         // UPDATE CONTRACT — do not break:
@@ -67,7 +67,7 @@ android {
         // verifyUpdateIdentity below; applicationId, minSdk and versionCode are
         // checked there as well. Never add an applicationIdSuffix.
         applicationId = "com.vzt.sonora"
-        minSdk = 26
+        minSdk = 31
         targetSdk = 35
         // 46 > 8 (last published 1.2) and > 43 (last local 1.3 build). Raise it
         // for every build that leaves this machine.
@@ -163,7 +163,7 @@ val verifyUpdateIdentity = tasks.register("verifyUpdateIdentity") {
             "applicationId changed ($appId). It must stay $expectedAppId, otherwise the update installs as a new app."
         }
         val minSdk = android.defaultConfig.minSdk
-        check(minSdk == 26) {
+        check(minSdk == 31) {
             "minSdk changed ($minSdk). Raising it blocks updates for users still on Android 8.0."
         }
         val code = android.defaultConfig.versionCode ?: 0
@@ -224,6 +224,7 @@ tasks.configureEach {
 }
 
 dependencies {
+    implementation("dev.chrisbanes.haze:haze:1.7.2")
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
@@ -231,7 +232,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
 
-    val lifecycleVersion = "2.8.6"
+    val lifecycleVersion = "2.9.4"
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-common-jvm:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycleVersion")
@@ -250,14 +251,16 @@ dependencies {
 configurations.all {
     resolutionStrategy {
         force(
-            "androidx.lifecycle:lifecycle-runtime-ktx:2.8.6",
-            "androidx.lifecycle:lifecycle-runtime-android:2.8.6",
-            "androidx.lifecycle:lifecycle-common:2.8.6",
-            "androidx.lifecycle:lifecycle-common-jvm:2.8.6",
-            "androidx.lifecycle:lifecycle-viewmodel:2.8.6",
-            "androidx.lifecycle:lifecycle-viewmodel-android:2.8.6",
-            "androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6",
-            "androidx.lifecycle:lifecycle-livedata-core:2.8.6"
+            "androidx.lifecycle:lifecycle-runtime-ktx:2.9.4",
+            "androidx.lifecycle:lifecycle-runtime-android:2.9.4",
+            "androidx.lifecycle:lifecycle-common:2.9.4",
+            "androidx.lifecycle:lifecycle-common-jvm:2.9.4",
+            "androidx.lifecycle:lifecycle-viewmodel:2.9.4",
+            "androidx.lifecycle:lifecycle-viewmodel-android:2.9.4",
+            "androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4",
+            "androidx.lifecycle:lifecycle-livedata-core:2.9.4",
+            "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.9.4",
+            "androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.9.4"
         )
     }
 }

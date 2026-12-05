@@ -37,10 +37,10 @@ object SonoraMotion {
      * мгновенный отклик с первого кадра, ровный разгон без «мёртвого» старта
      * и мягкий чистый доезд без затянутого хвоста.
      */
-    val ContainerEasing = CubicBezierEasing(0.20f, 0.92f, 0.24f, 1.0f)
+    val ContainerEasing = CubicBezierEasing(0.16f, 0.96f, 0.22f, 1.0f)
 
     /** Длительность контейнерного морфа: быстрые и плавные 360 мс. */
-    const val ContainerDurationMs = 360
+    const val ContainerDurationMs = 440
 
     fun <T> emphasizedTween(
         durationMs: Int = 240,

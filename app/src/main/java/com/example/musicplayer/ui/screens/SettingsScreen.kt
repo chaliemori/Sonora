@@ -445,6 +445,82 @@ fun SettingsScreen(
                             }
                         }
 
+                        item(key = "design_system_card") {
+                            val dsCtx = LocalContext.current
+                            com.example.musicplayer.ui.theme.SonoraDesignPrefs.ensureLoaded(dsCtx)
+                            val curDesign = com.example.musicplayer.ui.theme.SonoraDesignPrefs.designSystem
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = cardShape,
+                                color = cardColor
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Стиль интерфейса всего приложения",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    com.example.musicplayer.ui.theme.AppDesignSystem.entries.forEach { sys ->
+                                        val isSel = curDesign == sys
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(
+                                                    if (isSel) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                                    else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                                                )
+                                                .border(
+                                                    width = if (isSel) 1.5.dp else 0.dp,
+                                                    color = if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                    shape = RoundedCornerShape(16.dp)
+                                                )
+                                                .clickable {
+                                                    com.example.musicplayer.ui.theme.SonoraDesignPrefs.setDesignSystem(dsCtx, sys)
+                                                    if (sys == com.example.musicplayer.ui.theme.AppDesignSystem.APPLE_FROST_GLASS) {
+                                                        onSelectPlayerStyle(NowPlayingStyle.APPLE_MUSIC)
+                                                    } else if (playerStyle == NowPlayingStyle.APPLE_MUSIC) {
+                                                        onSelectPlayerStyle(NowPlayingStyle.EXPRESSIVE)
+                                                    }
+                                                }
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = sys.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = sys.subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            RadioButton(
+                                                selected = isSel,
+                                                onClick = {
+                                                    com.example.musicplayer.ui.theme.SonoraDesignPrefs.setDesignSystem(dsCtx, sys)
+                                                    if (sys == com.example.musicplayer.ui.theme.AppDesignSystem.APPLE_FROST_GLASS) {
+                                                        onSelectPlayerStyle(NowPlayingStyle.APPLE_MUSIC)
+                                                    } else if (playerStyle == NowPlayingStyle.APPLE_MUSIC) {
+                                                        onSelectPlayerStyle(NowPlayingStyle.EXPRESSIVE)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         item(key = "font_selector_card") {
                             val fontCtx = LocalContext.current
                             com.example.musicplayer.ui.theme.SonoraFontManager.ensureLoaded(fontCtx)

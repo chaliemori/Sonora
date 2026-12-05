@@ -13,6 +13,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -55,6 +56,30 @@ enum class NowPlayingStyle(val title: String, val subtitle: String) {
     THUMB_RAIL("Рейка под палец", "Карточка текста слева и вертикальная рейка справа"),
     HIFI_RACK("Hi-Fi тракт", "Вейвформа, цепочка тракта сигнала и аудиофильский блок"),
     APPLE_MUSIC("Apple Music (Beta)", "Классический минимализм с обложкой, громкостью и Lossless-бейджем")
+}
+
+enum class AppDesignSystem(val title: String, val subtitle: String) {
+    M3_EXPRESSIVE("Material Expressive 3", "Фирменные формы, объёмные капсулы и пружины M3E"),
+    APPLE_FROST_GLASS("Apple Music (Frost Glass)", "Минимализм iOS с матовым стеклом, блюром и без фигур M3E")
+}
+
+object SonoraDesignPrefs {
+    private const val PREFS = "music_player_prefs"
+    private const val KEY = "app_design_system"
+    var designSystem by androidx.compose.runtime.mutableStateOf(AppDesignSystem.M3_EXPRESSIVE)
+        private set
+
+    fun ensureLoaded(context: android.content.Context) {
+        val raw = context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .getString(KEY, null)
+        designSystem = AppDesignSystem.entries.firstOrNull { it.name == raw } ?: AppDesignSystem.M3_EXPRESSIVE
+    }
+
+    fun setDesignSystem(context: android.content.Context, system: AppDesignSystem) {
+        designSystem = system
+        context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putString(KEY, system.name).apply()
+    }
 }
 
 enum class SeekbarStyle(val title: String, val subtitle: String) {
@@ -216,6 +241,7 @@ fun MusicPlayerTheme(
     )
 
     val fontCtx = LocalContext.current
+    SonoraDesignPrefs.ensureLoaded(fontCtx)
     SonoraFontManager.ensureLoaded(fontCtx)
     val appTypography = androidx.compose.runtime.remember(
         SonoraFontManager.fontMode,

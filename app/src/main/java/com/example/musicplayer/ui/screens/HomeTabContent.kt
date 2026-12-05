@@ -95,7 +95,10 @@ fun HomeTabContent(
             CoverShapeStyle.entries.firstOrNull { it.name == saved }
         } ?: CoverShapeStyle.COOKIE_12
     }
-    val m3CoverShape = remember(shapeStyle) { resolveM3CoverShape(shapeStyle) }
+    val isFrostGlass = com.example.musicplayer.ui.theme.SonoraDesignPrefs.designSystem == com.example.musicplayer.ui.theme.AppDesignSystem.APPLE_FROST_GLASS
+    val m3CoverShape = remember(shapeStyle, isFrostGlass) {
+        if (isFrostGlass) RoundedCornerShape(14.dp) else resolveM3CoverShape(shapeStyle)
+    }
 
     var rerollTick by remember { mutableIntStateOf(0) }
     val albumOfTheDay = remember(tracks.size, rerollTick) {
@@ -150,10 +153,23 @@ fun HomeTabContent(
                 val totalMin = (albumOfTheDay.tracks.sumOf { it.durationMs } / 60_000L).coerceAtLeast(1L)
                 val cardInt = remember { MutableInteractionSource() }
 
+                val aotdShape = RoundedCornerShape(if (isFrostGlass) 20.dp else 32.dp)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .sonoraMorphPress(cardInt, pressedScale = 0.98f, restingCornerDp = 32f, pressedCornerDp = 24f)
+                        .sonoraMorphPress(cardInt, pressedScale = 0.98f, restingCornerDp = if (isFrostGlass) 20f else 32f, pressedCornerDp = 16f)
+                        .then(
+                            if (isFrostGlass) Modifier.border(
+                                0.8.dp,
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                                    )
+                                ),
+                                aotdShape
+                            ) else Modifier
+                        )
                         .combinedClickable(
                             interactionSource = cardInt,
                             indication = null,
@@ -163,8 +179,8 @@ fun HomeTabContent(
                                 rerollTick++
                             }
                         ),
-                    shape = RoundedCornerShape(32.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                    shape = aotdShape,
+                    color = if (isFrostGlass) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
                 ) {
                     Row(
                         modifier = Modifier
@@ -192,7 +208,7 @@ fun HomeTabContent(
 
                             Text(
                                 text = albumOfTheDay.albumName,
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = if (isFrostGlass) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 maxLines = 2,
@@ -355,8 +371,8 @@ fun HomeTabContent(
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSelectTrack(rIdx, recentTracks)
                                             },
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                                        shape = if (isFrostGlass) RoundedCornerShape(14.dp) else CircleShape,
+                                        color = if (isFrostGlass) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f) else MaterialTheme.colorScheme.surfaceContainerLow
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -421,10 +437,23 @@ fun HomeTabContent(
                         .map { it.artworkUri ?: it.contentUri }
                 }
                 val mixInt = remember { MutableInteractionSource() }
+                val mixShape = RoundedCornerShape(if (isFrostGlass) 20.dp else 28.dp)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .sonoraMorphPress(mixInt, pressedScale = 0.96f, restingCornerDp = 28f, pressedCornerDp = 18f)
+                        .sonoraMorphPress(mixInt, pressedScale = 0.96f, restingCornerDp = if (isFrostGlass) 20f else 28f, pressedCornerDp = 16f)
+                        .then(
+                            if (isFrostGlass) Modifier.border(
+                                0.8.dp,
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                                    )
+                                ),
+                                mixShape
+                            ) else Modifier
+                        )
                         .combinedClickable(
                             interactionSource = mixInt,
                             indication = null,
@@ -437,8 +466,8 @@ fun HomeTabContent(
                                 mixRerollSalt++
                             }
                         ),
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                    shape = mixShape,
+                    color = if (isFrostGlass) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f) else MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Row(
                         modifier = Modifier

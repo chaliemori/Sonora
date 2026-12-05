@@ -1551,7 +1551,6 @@ class MainActivity : ComponentActivity() {
                                     originCoverCornerDp = 22f
                                     val randomIndex = list.indices.random()
                                     playQueue(queue = list, startIndex = randomIndex, shuffle = true)
-                                    isNowPlayingOpen = true
                                 }
                             },
                             onCreatePlaylistClick = { showCreatePlaylistDialog = true },

@@ -296,6 +296,18 @@ fun NowPlayingScreen(
     onCycleRepeatMode: () -> Unit,
     onCycleMonetMode: () -> Unit
 ) {
+    if (com.example.musicplayer.ui.theme.SonoraDesignPrefs.designSystem == com.example.musicplayer.ui.theme.AppDesignSystem.APPLE_FROST_GLASS) {
+        com.example.musicplayer.ui.apple.AppleNowPlayingScreen(
+            track = track, queue = queue, isPlaying = isPlaying, isFavorite = isFavorite,
+            positionMsProvider = positionMsProvider, durationMs = durationMs, onClose = onClose,
+            onSwipeDragDelta = onSwipeDragDelta, onSwipeDragCancel = onSwipeDragCancel,
+            onCloseBySwipe = onCloseBySwipe, onTogglePlayPause = onTogglePlayPause,
+            onToggleFavorite = onToggleFavorite, onSelectQueueIndex = onSelectQueueIndex,
+            onNavigateToArtist = onNavigateToArtist, onPrevious = onPrevious, onNext = onNext,
+            onSeekToMs = onSeekToMs, onSeekToFraction = onSeekToFraction
+        )
+        return
+    }
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
@@ -3388,6 +3400,7 @@ fun NowPlayingScreen(
             ) {
             ExpressiveShowcaseLayouts(
                 playerStyle = playerStyle,
+                onNavigateToArtist = onNavigateToArtist,
                 isWavySeekbar = isWavySeekbar,
                 coverShapeStyle = activeShapeStyle,
                 lyricsState = lyricsState,
@@ -4863,6 +4876,7 @@ private class RoundedPolygonShape(
 @Composable
 private fun ExpressiveShowcaseLayouts(
     playerStyle: NowPlayingStyle,
+    onNavigateToArtist: (String) -> Unit = {},
     isWavySeekbar: Boolean = true,
     coverShapeStyle: com.example.musicplayer.ui.theme.CoverShapeStyle,
     lyricsState: TrackLyrics?,
@@ -5678,6 +5692,7 @@ private fun ExpressiveShowcaseLayouts(
                 onOpenQueue = onOpenQueue,
                 onOpenEq = onOpenEq,
                 onOpenTools = onOpenTools,
+                onNavigateToArtist = onNavigateToArtist,
                 lyricsOverlay = lyricsOverlay
             )
         }
@@ -5916,6 +5931,7 @@ private fun AppleMusicPlayerLayout(
     onOpenQueue: () -> Unit,
     onOpenEq: () -> Unit,
     onOpenTools: () -> Unit,
+    onNavigateToArtist: (String) -> Unit = {},
     lyricsOverlay: @Composable (Modifier) -> Unit
 ) {
     val context = LocalContext.current
@@ -5943,13 +5959,18 @@ private fun AppleMusicPlayerLayout(
         label = "appleMusicArtScale"
     )
 
-    val qualityBadgeText = remember(track.formatLabel, track.sampleRateHz) {
-        when {
-            track.formatLabel in setOf("DSF", "DFF") -> "DSD Hi-Res"
-            track.sampleRateHz > 48000 -> "Hi-Res Lossless"
-            track.formatLabel in setOf("FLAC", "WAV", "ALAC") -> "Lossless"
-            else -> "${track.formatLabel} • ${track.bitrateKbps} kbps"
+    val qualityBadgeText = remember(track.formatLabel, track.bitrateKbps, track.sampleRateHz) {
+        val sr = when {
+            track.sampleRateHz >= 1_000_000 -> String.format(Locale.US, "%.1f MHz", track.sampleRateHz / 1_000_000.0)
+            track.sampleRateHz % 1000 == 0 -> "${track.sampleRateHz / 1000} kHz"
+            else -> String.format(Locale.US, "%.1f kHz", track.sampleRateHz / 1000.0)
         }
+        val prefix = when {
+            track.formatLabel in setOf("DSF", "DFF") -> "DSD"
+            track.sampleRateHz > 48000 && track.formatLabel in setOf("FLAC", "WAV", "ALAC") -> "Hi-Res ${track.formatLabel}"
+            else -> track.formatLabel
+        }
+        if (track.bitrateKbps > 0) "$prefix • ${track.bitrateKbps} kbps • $sr" else "$prefix • $sr"
     }
 
     val primaryText = MaterialTheme.colorScheme.onBackground
@@ -6055,7 +6076,10 @@ private fun AppleMusicPlayerLayout(
                             fontWeight = FontWeight.Normal,
                             color = secondaryText,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onNavigateToArtist(track.artist) }
                         )
                     }
 

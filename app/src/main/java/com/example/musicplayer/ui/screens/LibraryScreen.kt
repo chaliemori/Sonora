@@ -32,6 +32,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -162,6 +165,9 @@ import com.example.musicplayer.data.LibrarySortMode
 import com.example.musicplayer.data.LocalTrack
 import com.example.musicplayer.data.UserPlaylist
 import com.example.musicplayer.ui.components.SonoraMotion
+import com.example.musicplayer.ui.components.sonoraFrostedGlass
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.example.musicplayer.ui.components.sonoraPressScale
 import com.example.musicplayer.ui.theme.LyricsStyle
 import com.example.musicplayer.ui.theme.MonetMode
@@ -244,6 +250,12 @@ fun LibraryScreen(
     onTrackTapOrigin: (Rect?, Rect?) -> Unit = { _, _ -> },
     onOpenNowPlaying: () -> Unit
 ) {
+    if (com.example.musicplayer.ui.theme.SonoraDesignPrefs.designSystem == com.example.musicplayer.ui.theme.AppDesignSystem.APPLE_FROST_GLASS) {
+        com.example.musicplayer.ui.apple.AppleLibraryShell(
+            tracks, playlists, favoriteIds, selectedFolderUris, isScanning, scannedFilesCount, scanStatusText, currentTrack, isPlaying, playbackProgressProvider, darkTheme, amoledTheme, playerStyle, lyricsStyle, crossfadeSec, landscapeNavOnRight, hideDuplicates, ignoreJunkFolders, autoRefreshLibrary, minDurationSec, monetMode, paletteStyle, coverAccent, customSeedColor, onSetDarkTheme, onSetAmoledTheme, onSelectPlayerStyle, onSelectLyricsStyle, onSelectCrossfadeSec, onSetLandscapeNavOnRight, onSetHideDuplicates, onSetIgnoreJunkFolders, onSetAutoRefreshLibrary, onSetMinDurationSec, onSelectMonetMode, onSelectPaletteStyle, onSelectCustomColor, onRefreshLibrary, onClearCoverCache, onAddFolderClick, onRemoveFolderClick, importedUris, onImportFilesClick, onRemoveImportedUri, onSelectTrack, onShuffleAll, onCreatePlaylistClick, onRenamePlaylistClick, onDeletePlaylistClick, onTogglePlayPause, onPlayNext, onAddToQueue, onRemoveTrackFromPlaylist, onDeleteTrackFromDevice, onToggleTrackFavorite, onAddTrackToPlaylist, externalNavTarget, onConsumeExternalNav, onMiniPlayerBounds, onTrackTapOrigin, onOpenNowPlaying
+        )
+        return
+    }
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         LibraryFilterPrefs.ensureLoaded(context)
@@ -251,6 +263,7 @@ fun LibraryScreen(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val hazeState = rememberHazeState()
     var trackMenuTarget by remember { mutableStateOf<LocalTrack?>(null) }
     var pendingDeleteConfirmTrack by remember { mutableStateOf<LocalTrack?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -734,6 +747,7 @@ fun LibraryScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .hazeSource(state = hazeState)
                     .let { if (!isLandscape) it.statusBarsPadding() else it }
             ) {
                 // Верхний заголовок (в горизонтальном режиме поиск встроен в ту же строку)
@@ -799,17 +813,6 @@ fun LibraryScreen(
                             ) {
                                 Text("Все", style = MaterialTheme.typography.labelMedium)
                             }
-                        }
-
-                        FilledTonalIconButton(
-                            onClick = onImportFilesClick,
-                            modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp),
-                            shape = CircleShape
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AudioFile,
-                                contentDescription = "Добавить аудиофайлы с устройства"
-                            )
                         }
 
                         FilledTonalIconButton(
@@ -898,11 +901,7 @@ fun LibraryScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 transitionSpec = {
-                    val tabOrder = mapOf(3 to 0, 0 to 1, 1 to 2, 2 to 3)
-                    val fromPos = tabOrder[initialState] ?: 0
-                    val toPos = tabOrder[targetState] ?: 0
-                    val dir = if (toPos >= fromPos) 1 else -1
-                    SonoraMotion.spatialSlideFade(dir)
+                    fadeIn(tween(90)) togetherWith fadeOut(tween(60))
                 },
                 label = "libraryTabContent"
             ) { tabIndex ->
@@ -1293,11 +1292,21 @@ fun LibraryScreen(
                             if (activePlaylistFilterTitle == null) {
                                 item(key = "library_header_card", contentType = "header") {
                                     // Компактная и ровная плашка состояния библиотеки
+                                    val isFgHeader = com.example.musicplayer.ui.theme.SonoraDesignPrefs.designSystem == com.example.musicplayer.ui.theme.AppDesignSystem.APPLE_FROST_GLASS
+                                    val hShape = RoundedCornerShape(if (isFgHeader) 16.dp else 22.dp)
                                     Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(22.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (isFgHeader) Modifier.border(
+                                                    0.8.dp,
+                                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
+                                                    hShape
+                                                ) else Modifier
+                                            ),
+                                        shape = hShape,
+                                        color = if (isFgHeader) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f) else MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = if (isFgHeader) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer
                                     ) {
                                         Column(
                                             modifier = Modifier
@@ -1475,7 +1484,223 @@ fun LibraryScreen(
                                 }
                             }
 
-                            if (drillArtist != null || drillAlbum != null) {
+                            if (searchQuery.trim().isNotEmpty() && drillArtist == null && drillAlbum == null && artistGroups.isNotEmpty()) {
+                                item(key = "search_matched_artists") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "Артисты",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            artistGroups.entries.take(10).forEach { (aName, aTracks) ->
+                                                val aCover = aTracks.firstOrNull()?.let { it.artworkUri ?: it.contentUri }
+                                                val aReq = remember(aCover) {
+                                                    aCover?.let { ImageRequest.Builder(context).data(it).size(140).build() }
+                                                }
+                                                Surface(
+                                                    modifier = Modifier
+                                                        .width(118.dp)
+                                                        .clip(RoundedCornerShape(18.dp))
+                                                        .clickable {
+                                                            drillArtist = aName
+                                                            drillAlbum = null
+                                                        },
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(56.dp)
+                                                                .clip(CircleShape)
+                                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                                            if (aReq != null) {
+                                                                AsyncImage(model = aReq, contentDescription = aName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = aName,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${aTracks.size} треков",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (drillArtist != null && drillAlbum == null) {
+                                item(key = "artist_profile_header") {
+                                    val artistAllTracks = remember(tracks, drillArtist) {
+                                        tracks.filter { it.artist.trim().equals(drillArtist, ignoreCase = true) }
+                                    }
+                                    val artistAlbums = remember(artistAllTracks) {
+                                        artistAllTracks
+                                            .filter { it.album.isNotBlank() }
+                                            .groupBy { it.album.trim() }
+                                    }
+                                    val totalDurMs = remember(artistAllTracks) { artistAllTracks.sumOf { it.durationMs } }
+                                    val heroCover = artistAllTracks.firstOrNull()?.let { it.artworkUri ?: it.contentUri }
+                                    val heroReq = remember(heroCover) {
+                                        heroCover?.let { ImageRequest.Builder(context).data(it).size(260).build() }
+                                    }
+
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(24.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                            ) {
+                                                IconButton(
+                                                    onClick = { drillArtist = null },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(68.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                                    if (heroReq != null) {
+                                                        AsyncImage(model = heroReq, contentDescription = drillArtist, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "АРТИСТ",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                    Text(
+                                                        text = drillArtist.orEmpty(),
+                                                        style = MaterialTheme.typography.titleLarge,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${artistAllTracks.size} треков • ${artistAlbums.size} альб. • ${formatDuration(totalDurMs)}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Button(
+                                                    onClick = { if (artistAllTracks.isNotEmpty()) onSelectTrack(0, artistAllTracks) },
+                                                    modifier = Modifier.weight(1f),
+                                                    shape = CircleShape
+                                                ) {
+                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Слушать", maxLines = 1, softWrap = false)
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = { if (artistAllTracks.isNotEmpty()) onShuffleAll(artistAllTracks) },
+                                                    modifier = Modifier.weight(1f),
+                                                    shape = CircleShape
+                                                ) {
+                                                    Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Микс", maxLines = 1, softWrap = false)
+                                                }
+                                            }
+
+                                            if (artistAlbums.isNotEmpty()) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Text(
+                                                        text = "Альбомы",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .horizontalScroll(rememberScrollState()),
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        artistAlbums.entries.forEach { (albName, albTracks) ->
+                                                            val albUri = albTracks.firstOrNull()?.let { it.artworkUri ?: it.contentUri }
+                                                            val albReq = remember(albUri) {
+                                                                albUri?.let { ImageRequest.Builder(context).data(it).size(160).build() }
+                                                            }
+                                                            Surface(
+                                                                modifier = Modifier
+                                                                    .width(120.dp)
+                                                                    .clip(RoundedCornerShape(16.dp))
+                                                                    .clickable { drillAlbum = albName },
+                                                                shape = RoundedCornerShape(16.dp),
+                                                                color = MaterialTheme.colorScheme.surfaceContainer
+                                                            ) {
+                                                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .height(88.dp)
+                                                                            .clip(RoundedCornerShape(12.dp))
+                                                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                                                        contentAlignment = Alignment.Center
+                                                                    ) {
+                                                                        Icon(Icons.Rounded.Album, contentDescription = null)
+                                                                        if (albReq != null) {
+                                                                            AsyncImage(model = albReq, contentDescription = albName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                                        }
+                                                                    }
+                                                                    Text(albName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                    Text("${albTracks.size} треков", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (drillArtist != null || drillAlbum != null) {
                                 item(key = "drill_breadcrumb_card") {
                                     val crumbLabel = when {
                                         drillArtist != null && drillAlbum != null -> "$drillArtist • $drillAlbum"
@@ -1930,25 +2155,7 @@ fun LibraryScreen(
             }
         }
 
-            // Плавный блюр-фейд под хотбаром, мягко обрывающийся на середине мини-плеера
-            if (!isLandscape) {
-                val bgFadeColor = MaterialTheme.colorScheme.background
-                val fadeHeight = if (currentTrack != null) 114.dp else 82.dp
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(fadeHeight)
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.28f to bgFadeColor.copy(alpha = 0.58f),
-                                0.62f to bgFadeColor.copy(alpha = 0.90f),
-                                1.0f to bgFadeColor
-                            )
-                        )
-                )
-            }
+
 
             // Парящий нижний блок: пилюля мини-плеера + пилюля хотбара
             Column(
@@ -2042,6 +2249,19 @@ fun LibraryScreen(
                                 )
                             }
                     ) {
+                        val miniShape = RoundedCornerShape(28.dp)
+                        val frostFillBrush = Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f),
+                                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+                            )
+                        )
+                        val frostRimBrush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (darkTheme) 0.26f else 0.65f),
+                                Color.White.copy(alpha = if (darkTheme) 0.06f else 0.18f)
+                            )
+                        )
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2059,7 +2279,7 @@ fun LibraryScreen(
                                     scaleY = dragScale
                                     alpha = 1f - dragFrac * 0.14f
                                 }
-                                .clip(CircleShape)
+                                .sonoraFrostedGlass(hazeState = hazeState, shape = miniShape)
                                 .clickable(
                                     enabled = isMiniPlayerInteractive,
                                     interactionSource = miniCardInt,
@@ -2069,9 +2289,9 @@ fun LibraryScreen(
                                         onOpenNowPlaying()
                                     }
                                 ),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shadowElevation = 6.dp
+                            shape = miniShape,
+                            color = Color.Transparent,
+                            shadowElevation = 0.dp
                         ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -2211,71 +2431,124 @@ fun LibraryScreen(
                 }
 
                 if (!isLandscape) {
-                    // Хотбар в виде парящей пилюли без сплошного фона под ней
+                    val barShape = RoundedCornerShape(28.dp)
+                    val barFrostBrush = Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f),
+                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+                        )
+                    )
+                    val barRimBrush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (darkTheme) 0.26f else 0.65f),
+                            Color.White.copy(alpha = if (darkTheme) 0.06f else 0.18f)
+                        )
+                    )
+                    val activeSlotIndex = when {
+                        activePlaylistFilterTitle != null -> 1
+                        selectedTab == 3 -> 0
+                        selectedTab == 0 -> 1
+                        selectedTab == 1 -> 2
+                        else -> 3
+                    }
+                    val animatedSlot by animateFloatAsState(
+                        targetValue = activeSlotIndex.toFloat(),
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 950f),
+                        label = "hotbarSlidingPill"
+                    )
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shadowElevation = 6.dp
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .sonoraFrostedGlass(hazeState = hazeState, shape = barShape),
+                        shape = barShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp
                     ) {
-                        Row(
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceAround,
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                         ) {
-                            NavBarItem(
-                                selected = selectedTab == 3 && activePlaylistFilterTitle == null,
-                                icon = Icons.Rounded.Home,
-                                label = "Главная",
-                                onClick = {
-                                    activePlaylistId = null
-                                    activePlaylistFilterTitle = null
-                                    drillArtist = null
-                                    drillAlbum = null
-                                    groupMode = LibraryGroupMode.TRACKS
-                                    selectedTab = 3
-                                }
+                            val slotWidth = maxWidth / 4f
+                            val pillShape = CircleShape
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = slotWidth * animatedSlot)
+                                    .width(slotWidth)
+                                    .height(48.dp)
+                                    .clip(pillShape)
+                                    .background(
+                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                                    )
                             )
-                            NavBarItem(
-                                selected = selectedTab == 0 && activePlaylistFilterTitle == null,
-                                icon = Icons.Rounded.MusicNote,
-                                label = "Треки",
-                                onClick = {
-                                    activePlaylistId = null
-                                    activePlaylistFilterTitle = null
-                                    drillArtist = null
-                                    drillAlbum = null
-                                    groupMode = LibraryGroupMode.TRACKS
-                                    selectedTab = 0
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    NavBarItem(
+                                        selected = activeSlotIndex == 0,
+                                        showOwnPill = false,
+                                        icon = Icons.Rounded.Home,
+                                        label = "Главная",
+                                        onClick = {
+                                            activePlaylistId = null
+                                            activePlaylistFilterTitle = null
+                                            drillArtist = null
+                                            drillAlbum = null
+                                            groupMode = LibraryGroupMode.TRACKS
+                                            selectedTab = 3
+                                        }
+                                    )
                                 }
-                            )
-                            NavBarItem(
-                                selected = selectedTab == 1 && activePlaylistFilterTitle == null,
-                                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                label = "Плейлисты",
-                                onClick = {
-                                    activePlaylistId = null
-                                    activePlaylistFilterTitle = null
-                                    drillArtist = null
-                                    drillAlbum = null
-                                    groupMode = LibraryGroupMode.TRACKS
-                                    selectedTab = 1
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    NavBarItem(
+                                        selected = activeSlotIndex == 1,
+                                        showOwnPill = false,
+                                        icon = Icons.Rounded.MusicNote,
+                                        label = "Треки",
+                                        onClick = {
+                                            activePlaylistId = null
+                                            activePlaylistFilterTitle = null
+                                            drillArtist = null
+                                            drillAlbum = null
+                                            groupMode = LibraryGroupMode.TRACKS
+                                            selectedTab = 0
+                                        }
+                                    )
                                 }
-                            )
-                            NavBarItem(
-                                selected = selectedTab == 2 && activePlaylistFilterTitle == null,
-                                icon = Icons.Rounded.Settings,
-                                label = "Настройки",
-                                onClick = {
-                                    activePlaylistId = null
-                                    activePlaylistFilterTitle = null
-                                    drillArtist = null
-                                    drillAlbum = null
-                                    selectedTab = 2
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    NavBarItem(
+                                        selected = activeSlotIndex == 2,
+                                        showOwnPill = false,
+                                        icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                        label = "Плейлисты",
+                                        onClick = {
+                                            activePlaylistId = null
+                                            activePlaylistFilterTitle = null
+                                            drillArtist = null
+                                            drillAlbum = null
+                                            groupMode = LibraryGroupMode.TRACKS
+                                            selectedTab = 1
+                                        }
+                                    )
                                 }
-                            )
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    NavBarItem(
+                                        selected = activeSlotIndex == 3,
+                                        showOwnPill = false,
+                                        icon = Icons.Rounded.Settings,
+                                        label = "Настройки",
+                                        onClick = {
+                                            activePlaylistId = null
+                                            activePlaylistFilterTitle = null
+                                            drillArtist = null
+                                            drillAlbum = null
+                                            selectedTab = 2
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -3153,6 +3426,7 @@ private fun NavBarItem(
     selected: Boolean,
     icon: ImageVector,
     label: String,
+    showOwnPill: Boolean = true,
     onClick: () -> Unit
 ) {
     val navInt = remember { MutableInteractionSource() }
@@ -3172,7 +3446,7 @@ private fun NavBarItem(
         label = "navIconLift"
     )
     val pillBgColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        targetValue = if (selected && showOwnPill) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         animationSpec = SonoraMotion.emphasizedTween(240),
         label = "navPillBg"
     )
@@ -3188,7 +3462,7 @@ private fun NavBarItem(
 
     Column(
         modifier = Modifier
-            .widthIn(min = 72.dp)
+            .fillMaxWidth()
             .sonoraPressScale(navInt, 0.90f)
             .graphicsLayer {
                 scaleX = pillScale
@@ -3201,7 +3475,7 @@ private fun NavBarItem(
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
